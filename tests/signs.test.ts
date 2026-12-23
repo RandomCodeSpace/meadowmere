@@ -6,6 +6,7 @@ import { recompute } from '../src/sim/sim';
 import { BUILDINGS, CROPS, ERAS, GREAT_WORKS, LANDMARKS, LANDMARK_KINDS } from '../src/sim/defs';
 import { nextLandmark, nextStep } from '../src/sim/landmarks';
 import { places, storeKeeper } from '../src/sim/places';
+import { makeShip } from '../src/sim/ships';
 import { emptyState, improvementCost, insertBuilding, limitOf, newGame, plantCrop, refreshCapacity, townHall, type Building, type GameState } from '../src/sim/state';
 import { FAR_SPAN, MOST_SIGNS, Signs, type Sight } from '../src/render/signs';
 import { roomHelp } from '../src/ui/play';
@@ -141,7 +142,7 @@ describe('what helps when the store is full', () => {
     expect(roomHelp(state, 'food')).toMatchObject({ text: 'Your store is full. The barn is being improved.', show: barn });
   });
 
-  it('is first of all what can use some of it now: a wish, an old place, a better building', () => {
+  it('is first of all what can use some of it now: a wish, a ship, an old place, a better building', () => {
     const state = newGame(7);
     state.owned.fill(1);
     state.level = 10;
@@ -158,6 +159,12 @@ describe('what helps when the store is full', () => {
     // It wants food: that is no help for wood.
     expect(roomHelp(state, 'wood').wish).toBeUndefined();
     state.requests.slots[0]!.request = null;
+    let ship = makeShip(state);
+    while (ship?.what !== 'food') ship = makeShip(state);
+    state.ships.slots[0]!.ship = ship;
+    expect(roomHelp(state, 'food')).toEqual({ text: 'Your store is full. A ship wants some.', ship: ship.id });
+    expect(roomHelp(state, 'wood').ship).toBeUndefined();
+    state.ships.slots[0]!.ship = null;
 
     // The first old place takes food.
     const old = nextLandmark(state)!;

@@ -7,6 +7,7 @@ import {
   RESOURCES, RESOURCE_INFO, STORES, VALUE, builtAs, isKind, type BuildingDef, type BuildingKind, type Stored,
 } from '../src/sim/defs';
 import { finishDig } from '../src/sim/citizens';
+import { QUESTS } from '../src/sim/quests';
 import { EATEN_PER_MINUTE, flows, helpText, makersOf, refundText } from '../src/sim/resources';
 import { recompute, wealth } from '../src/sim/sim';
 import {
@@ -160,6 +161,8 @@ describe('nothing comes of nothing', () => {
     for (const def of ALL.filter(canStandAnywhere)) {
       const state = flat();
       let xp = 0;
+      // No goal pays in between.
+      state.quest = QUESTS.length;
       for (let round = 0; round < 3; round++) {
         const before = worth(state);
         const b = placeBuilding(state, def.kind, 20, 20)!;

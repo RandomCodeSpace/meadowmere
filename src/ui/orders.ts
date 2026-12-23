@@ -12,7 +12,7 @@ import { escapeHtml, formatTime, number, setText } from './dom';
 import { button, dyn, note, tabsHtml, type Panel, type PanelView } from './panel';
 import { caravanOf, dealOf, partOf, type Deal, type TradePart } from './trade';
 
-export type StallId = 'orders' | 'festival' | 'merchant' | 'fishbook';
+export type StallId = 'orders' | 'ships' | 'festival' | 'merchant' | 'fishbook';
 
 /** What the strips behind the wishes can do. */
 export interface StallHost {
@@ -24,6 +24,8 @@ export interface StallHost {
   wish(id: number): void;
   /** Makes the merchant's deal once. */
   swap(): void;
+  /** Hands over what a ship asks for, or goes to the place it is about. */
+  ship(id: number): void;
   /** Puts up a festival's decoration, goes to it where it stands, or says when it can be won. */
   festival(kind: FestivalKind): void;
   /** Shows where something comes from. */
@@ -31,13 +33,13 @@ export interface StallHost {
 }
 
 const STALLS: readonly { id: StallId; name: string; icon: IconName }[] = [
-  { id: 'orders', name: 'Wishes', icon: 'orders' }, { id: 'festival', name: 'Festival', icon: 'festival' }, { id: 'merchant', name: 'Merchant', icon: 'merchant' },
+  { id: 'orders', name: 'Wishes', icon: 'orders' }, { id: 'ships', name: 'Ships', icon: 'boat' }, { id: 'festival', name: 'Festival', icon: 'festival' }, { id: 'merchant', name: 'Merchant', icon: 'merchant' },
   { id: 'fishbook', name: 'Fish book', icon: 'fish' },
 ];
 
-/** The groups over the strip. The merchant's is there while he is. */
+/** The groups over the strip. The merchant's and the ships' are there while they are. */
 export function stallTabs(state: GameState, open: StallId): string {
-  return tabsHtml(STALLS.filter((s) => s.id !== 'merchant' || open === 'merchant' || merchantHere(state)), open);
+  return tabsHtml(STALLS.filter((s) => s.id === open || (s.id === 'merchant' ? merchantHere(state) : s.id !== 'ships' || state.ships.slots.some((slot) => slot.ship))), open);
 }
 
 /** One of the strips behind the wishes: a tap on a group goes to another. */
@@ -52,7 +54,7 @@ export abstract class Stall implements PanelView {
 }
 
 /** A part of a trade in words, for screen readers. */
-const words = (p: TradePart): string => `${number(p.count)} ${p.name}`;
+export const words = (p: TradePart): string => `${number(p.count)} ${p.name}`;
 
 /**
  * After a wish is granted the row closes up under the finger: for this long
@@ -102,7 +104,7 @@ export class OrdersView extends Stall {
 }
 
 /** The goods asked for with how much there is; a tap on what is short shows where it comes from. */
-function wantHtml(id: number, w: TradePart, ready: boolean): string {
+export function wantHtml(id: number, w: TradePart, ready: boolean): string {
   const inside = `${icon(w.icon)}<span>${dyn(`have-${id}`)}<small>/${number(w.count)}</small></span>`;
   return `<span class="wants">${ready ? `<span class="want" role="img" aria-label="${words(w)}: enough">${inside}</span>`
     : `<button class="want low" data-act="source" data-want="${w.what}" aria-label="${words(w)}: ${number(w.have)} in store. Where it comes from">${inside}</button>`}</span>`;
@@ -113,7 +115,7 @@ function wantHtml(id: number, w: TradePart, ready: boolean): string {
  * missing, how much is there of how much, and a tap shows where goods come from;
  * when it is all there, only how much, with the tick.
  */
-function bubbleHtml(w: { id: number; emoji: string; text: string; need: number; give: boolean; want: TradePart | null }): string {
+export function bubbleHtml(w: { id: number; emoji: string; need: number; give: boolean; want: TradePart | null }): string {
   const count = w.give ? `<span class="enough">${number(w.need)}${icon('check')}</span>`
     : w.need > 1 || w.want ? `<span>${dyn(`have-${w.id}`)}/${number(w.need)}</span>` : '';
   const inside = `${icon(iconName(w.emoji))}${count}`;

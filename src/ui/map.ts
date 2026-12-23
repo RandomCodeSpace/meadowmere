@@ -16,7 +16,7 @@ import { stage } from './stage';
 import { CROSS } from './strip';
 
 /** What a pin leads to: a kind of place, the goal's, home, or a region. */
-export type MapGoal = PlaceKind | 'goal' | 'hall' | keyof typeof REGION_SIGNS;
+export type MapGoal = PlaceKind | 'goal' | 'ship' | 'hall' | keyof typeof REGION_SIGNS;
 
 export interface MapHandlers {
   /** Fly down to a place, or to a bare point of ground. */
@@ -25,6 +25,8 @@ export interface MapHandlers {
   leave(): void;
   /** Where the current goal is, or null when it has no place on the map. */
   goal(): Place | null;
+  /** Where the ships that want something lie. */
+  ships(): Place[];
   /** The player wants to rearrange the village. */
   edit(): void;
   click(): void;
@@ -41,6 +43,8 @@ const PINS: { kind: Exclude<MapGoal, keyof typeof REGION_SIGNS>; icon: IconName;
   { kind: 'stuck', icon: 'crate', name: 'Your store is full' },
   { kind: 'caravan', icon: 'caravan', name: 'Caravan' },
   { kind: 'merchant', icon: 'merchant', name: 'Merchant' },
+  { kind: 'ship', icon: 'boat', name: 'A ship wants something' },
+  { kind: 'chart', icon: 'map', name: 'The place on the map from the sea' },
   { kind: 'landmark', icon: 'building', name: 'A place that needs goods' },
   { kind: 'land', icon: 'coins', name: 'Land for sale' },
 ];
@@ -191,6 +195,7 @@ export class VillageMap {
     const goal = this.handlers.goal();
     const hall = townHall(state);
     found.goal = goal ? [goal] : [];
+    found.ship = this.handlers.ships();
     // One sign to a place.
     if (goal?.site) found.landmark = found.landmark!.filter((p) => p.site !== goal.site);
     found.hall = hall ? [{ x: hall.x + BUILDINGS[hall.kind].w / 2, y: hall.y + BUILDINGS[hall.kind].h / 2, count: 1 }] : [];

@@ -218,8 +218,9 @@ export class DetailsView implements PanelView {
           actions: barn ? upgradeHtml(state, barn, this.baseUrl)
             : help.build ? buildButton(help.build, 'make-room')
               : help.wish ? button('go', 'make-room', 'Show the wish', '<span><b>Show me</b></span>')
-                : help.site ? button('go', 'make-room', help.text.slice(help.text.indexOf('.') + 2), '<span><b>Show me</b></span>')
-                  : help.show ? button('go', 'make-room', `Show the ${BUILDINGS[help.show.kind].name}`, '<span><b>Show me</b></span>') : '',
+                : help.ship ? button('go', 'make-room', 'Show the ship', '<span><b>Show me</b></span>')
+                  : help.site ? button('go', 'make-room', help.text.slice(help.text.indexOf('.') + 2), '<span><b>Show me</b></span>')
+                    : help.show ? button('go', 'make-room', `Show the ${BUILDINGS[help.show.kind].name}`, '<span><b>Show me</b></span>') : '',
         };
       }
       const from = sources.map((kind) => `<span class="mini" role="img" aria-label="${defNow(state, kind).name}">${pictureOf(defNow(state, kind).kind, this.era, this.baseUrl)}</span>`).join('');

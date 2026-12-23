@@ -840,6 +840,7 @@ describe('backup codes', () => {
     // Trading: wood and stone in store, one wish gone (its slot waiting), and the merchant in the valley.
     state.stone = 12;
     state.requests.slots[0] = { request: null, readyAt: state.time + 60, was: 'fish' };
+    state.requests.slots[1]!.readyAt = state.time;
     state.merchant.nextAt = state.time;
     run(state, 1.1);
     expect(merchantHere(state)).toBe(true);

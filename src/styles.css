@@ -91,7 +91,7 @@ html.installed body {
 }
 
 /* Each tile shares its source rectangle with the matching map marker. */
-.art, #guide .hand::before {
+.art {
   display: inline-block;
   width: 1.24em;
   height: 1.24em;
@@ -171,12 +171,13 @@ html.installed body {
   animation: guide-down 0.9s ease-in-out infinite alternate;
 }
 
-#guide .hand::before {
-  content: '';
+#guide .hand .art {
   width: 1em;
   height: 1em;
-  background-position: 0 100%;
 }
+
+/* No words for a button that has its own. */
+#guide .tip:empty { display: none; }
 
 #guide .tip {
   position: absolute;
@@ -199,7 +200,7 @@ html.installed body {
   animation-name: guide-up;
 }
 
-#guide.below .hand::before {
+#guide.below .hand .art {
   rotate: 180deg;
 }
 
@@ -252,7 +253,7 @@ html.installed body {
   animation-name: guide-left;
 }
 
-#guide.side .hand::before {
+#guide.side .hand .art {
   rotate: 90deg;
 }
 
@@ -270,7 +271,7 @@ html.installed body {
   animation-name: guide-right;
 }
 
-#guide.side.flip .hand::before {
+#guide.side.flip .hand .art {
   rotate: -90deg;
 }
 

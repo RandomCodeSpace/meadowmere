@@ -1,8 +1,9 @@
 import {
   ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, EAT_SECONDS, ERAS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, MATERIALS, MAX_LEVEL,
-  MOVE_IN_HAPPINESS, LEVEL_OF, PLOT_COUNT, REQUESTS, REQUEST_NEAR, STORES, TAX_RATE, TECHS, TECH_ORDER, TICK, isKind, DAY_SECONDS, SEASON_DAYS,
+  MOVE_IN_HAPPINESS, LEVEL_OF, PLOT_COUNT, REQUESTS, REQUEST_NEAR, SHIPS, STORES, TAX_RATE, TECHS, TECH_ORDER, TICK, VALUE, isKind, DAY_SECONDS, SEASON_DAYS,
   type BuildingDef, type BuildingKind, type CropDef, type CropKind, type Material, type Region, type TechKind,
 } from '../../src/sim/defs';
+import { findPlace, giveShip, shipsOf, showSight } from '../../src/sim/ships';
 import { giveRequest, requestHave } from '../../src/sim/requests';
 import { doorTile, finishDig } from '../../src/sim/citizens';
 import { assignCrop } from '../../src/sim/hands';
@@ -17,7 +18,7 @@ import { QUESTS, currentQuest, goalIndex, isEraGoal } from '../../src/sim/quests
 import { activeFish, catchFish, collectBatch, fishingSpot, type Fish } from '../../src/sim/water';
 import { cropSeason } from '../../src/sim/seasons';
 import { seasonAt, yearPosition } from '../../src/sim/weather';
-import { doorstep, recompute, stepEconomy } from '../../src/sim/sim';
+import { doorstep, recompute, stepEconomy, taxesPerSecond } from '../../src/sim/sim';
 import { LAST_ERA, eraNeeds, leftBehind, populationCap, regionEra, type GroupState } from '../../src/sim/eras';
 import {
   ROAD_Y, buyPlot, centreOf, cropStage, filledCanalCount, harvestCrop, improvementCost, isIrrigated, landError, landLevel, landPrice, markCanal, newGame, onWildLand, plotOfTile,
@@ -139,6 +140,13 @@ export interface TradeTotals {
   merchantTrades: number;
   caravansFilled: number;
   caravanCoins: number;
+  shipsHelped: number;
+  shipsMissed: number;
+  shipGain: number[];
+  taxes: number[];
+  paid: number[];
+  other: number[];
+  shipKinds: Record<string, number>;
   /** Minutes into its season at which each festival began. */
   festivals: number[];
 }
@@ -167,6 +175,8 @@ interface ActionCtx {
   activeTime: number;
   /** Every wish there has been. */
   wishes: Set<number>;
+  /** Every ship there has been that wanted something. */
+  ships: Set<number>;
   trade: TradeTotals;
   /** How long the game was closed so far. The village stood still. */
   awaySeconds: number;
@@ -455,6 +465,7 @@ export function pickTradeAction(ctx: ActionCtx): boolean {
   if (caravan && caravanHere(state) && canFill(state, caravan) && !leavesTooLittle(state, caravan) && fillOrder(state, caravan.id)) {
     trade.caravansFilled++;
     trade.caravanCoins += caravan.coins;
+    trade.other[state.era] = (trade.other[state.era] ?? 0) + caravan.coins - caravan.count * VALUE[caravan.want];
     ctx.totalActions++;
     ctx.sheetTap = true;
     return true;
@@ -463,7 +474,10 @@ export function pickTradeAction(ctx: ActionCtx): boolean {
   // 1. What a villager wishes for.
   if (wishAction(ctx)) return true;
 
-  // 2. Swap with the travelling merchant what there is plenty of (always while a goal asks for it).
+  // 2. What a ship wants.
+  if (shipAction(ctx)) return true;
+
+  // 3. Swap with the travelling merchant what there is plenty of (always while a goal asks for it).
   if (merchantHere(state) && swapError(state) === null) {
     const deal = state.merchant.deal!;
     if (currentQuest(state)?.quest.id === 'merchant' || state[deal.take] - deal.takes >= state.storage * 0.4) {
@@ -534,6 +548,26 @@ function wishAction(ctx: ActionCtx): boolean {
         if (ask.stat === 'caught') done = catchOne(state);
         else if (ask.stat === 'traded') done = swapWithMerchant(state) !== null;
     }
+    if (!done) continue;
+    ctx.totalActions++;
+    return true;
+  }
+  return false;
+}
+
+/** Helps a ship: a trader when the price is good or it is about to leave, anyone else at once. */
+function shipAction(ctx: ActionCtx): boolean {
+  const { state } = ctx;
+  for (const s of shipsOf(state)) {
+    ctx.ships.add(s.id);
+    let done = false;
+    if (s.what) {
+      if (!s.give || leavesTooLittle(state, { want: s.what, count: s.need }) || (SHIPS[s.kind].gives === 'coins' && !s.good && s.left > 60)) continue;
+      done = giveShip(state, s.id) !== null;
+      ctx.sheetTap = done;
+    } else if (s.building) done = showSight(state, s.building);
+    else if (s.place) done = findPlace(state, s.place.x, s.place.y);
+    else done = catchOne(state);
     if (!done) continue;
     ctx.totalActions++;
     return true;
@@ -1992,6 +2026,15 @@ function drainMarks(
   }
   const wishes = { count: 0, coins: 0 };
   for (const event of state.events) {
+    const { era } = state;
+    if (event.type === 'ship' && event.coins >= 0) {
+      const { ship } = event;
+      trade.shipsHelped++;
+      trade.shipKinds[ship.kind] = (trade.shipKinds[ship.kind] ?? 0) + 1;
+      trade.shipGain[era] = (trade.shipGain[era] ?? 0) + event.coins + (ship.gives ? ship.count * VALUE[ship.gives] : 0) - (ship.gives || SHIPS[ship.kind].gives === 'coins' ? ship.need * VALUE[ship.what!] : 0);
+    }
+    if (event.type === 'request') trade.paid[era] = (trade.paid[era] ?? 0) + event.request.coins - (event.request.what ? event.request.need * VALUE[event.request.what] : 0);
+    if (event.type === 'quest') trade.other[era] = (trade.other[era] ?? 0) + event.reward;
     if (event.type === 'festival') trade.festivals.push((yearPosition(state) % 1) * SEASON_DAYS * DAY_SECONDS / 60);
     if (event.type !== 'request') continue;
     wishes.count++;
@@ -2037,6 +2080,7 @@ export function runStrategy(
     didChurn: false,
     activeTime: 0,
     wishes: new Set(),
+    ships: new Set(),
     awaySeconds: 0,
     sheetTap: false,
     trade: {
@@ -2049,6 +2093,13 @@ export function runStrategy(
       merchantTrades: 0,
       caravansFilled: 0,
       caravanCoins: 0,
+      shipsHelped: 0,
+      shipsMissed: 0,
+      shipGain: [],
+      taxes: [],
+      paid: [],
+      other: [],
+      shipKinds: {},
       festivals: [],
     },
     landTimes: [],
@@ -2111,6 +2162,7 @@ export function runStrategy(
       // Who leaves the landmarks alone passes their goals by, unpaid: they would hold up all that follow.
       if (spec.landmarks === false && QUESTS[state.quest]?.landmark) state.quest++;
       if (state.canals.size > 0) digCanals(state, dt);
+      ctx.trade.taxes[state.era] = (ctx.trade.taxes[state.era] ?? 0) + taxesPerSecond(state) * dt;
       const had = state.coins;
       let era = state.era;
       stepEconomy(state, dt);
@@ -2206,6 +2258,7 @@ export function runStrategy(
 
   ctx.trade.granted = state.stats.filled;
   ctx.trade.missed = ctx.wishes.size - state.stats.filled;
+  ctx.trade.shipsMissed = Math.max(0, ctx.ships.size - ctx.trade.shipsHelped);
 
   const totalStallActiveSeconds = stallTracker.stalls.reduce((s, g) => s + g.activeDuration, 0);
   const totalStallWallSeconds = stallTracker.stalls.reduce((s, g) => s + g.wallDuration, 0);

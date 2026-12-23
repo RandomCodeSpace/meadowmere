@@ -18,6 +18,7 @@ import {
   TOWNHALL_X, TOWNHALL_Y, emptyState, hash2, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
 } from '../../src/sim/state';
 import { withA } from '../../src/sim/words';
+import { agesPaid } from '../helpers';
 import { SAVE_KEY, openGame, tapMap, test, thumbSrc, waitForGame, type GameWindow, revealCard } from './helpers';
 
 type EraRenderer = {
@@ -199,6 +200,7 @@ test('one barn grows to the store of the last age on the same plot and keeps its
 test('the hall says what the next age needs, and leads to a building that is behind', async ({ page }) => {
   const s = newGame(1234);
   townHall(s)!.kind = 'townhall_2';
+  agesPaid(s, 1);
   s.level = 5;
   s.xp = xpForLevel(5);
   s.coins = upgradePrice(emptyState(1), 'barn')!;

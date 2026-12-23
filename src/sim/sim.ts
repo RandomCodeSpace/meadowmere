@@ -8,6 +8,7 @@ import {
 import { VISITABLE, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
 import { populationCap } from './eras';
 import { festivity, stepFestivals } from './festivals';
+import { stepShips } from './ships';
 import { stepHands } from './hands';
 import { stepImproveAll } from './improve';
 import { checkQuests } from './quests';
@@ -286,6 +287,7 @@ function needsTick(state: GameState): void {
   stepImproveAll(state);
   stepTrade(state);
   stepRequests(state);
+  stepShips(state);
   stepFestivals(state);
   checkQuests(state);
 }
