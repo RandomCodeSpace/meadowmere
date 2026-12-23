@@ -63,6 +63,9 @@ const shownAt = (page: Page, x: number, y: number): Promise<{ x: number; y: numb
   return { x: p.x / stage.clientWidth, y: p.y / stage.clientHeight };
 }, { x, y });
 
+/** The zoom a flight down and two quick taps lead back to (`ZOOM_USUAL` in src/main.ts). A young village by the sea opens a little further away. */
+const USUAL = 18;
+
 test('the map flies up over the whole world, and a tap on it flies down there', async ({ page }) => {
   await openVillage(page, () => undefined);
   const start = await view(page);
@@ -92,7 +95,7 @@ test('the map flies up over the whole world, and a tap on it flies down there', 
   await page.touchscreen.tap(there.x, there.y);
   await expect(map).toBeHidden();
   await settled(page);
-  expect((await view(page)).span).toBeCloseTo(start.span, 1);
+  expect((await view(page)).span).toBeCloseTo(USUAL, 1);
   const at = await shownAt(page, 60, 22);
   expect(at.x).toBeGreaterThan(0.15);
   expect(at.x).toBeLessThan(0.85);
@@ -270,7 +273,7 @@ test('two quick taps come closer to that place and, from close by, go back out',
   expect(close.span).toBeLessThan(before.span * 0.7);
   const now = await page.evaluate(({ x, y }) => (window as GameWindow).meadowmere!.pagePoint(x, y), point.at);
   expect(Math.hypot(now.x - point.page.x, now.y - point.page.y)).toBeLessThan(2);
-  await twice((span) => Math.abs(span - before.span) < 0.05);
+  await twice((span) => Math.abs(span - USUAL) < 0.05);
 
   // Two quick taps the game gets to late, after a busy moment, are still two quick taps; two slow ones are not.
   const late = (apart: number): Promise<void> => page.evaluate(async ({ x, y, apart }) => {
@@ -287,7 +290,7 @@ test('two quick taps come closer to that place and, from close by, go back out',
     }
   }, { ...point.page, apart });
   await late(600);
-  expect((await view(page)).span).toBeCloseTo(before.span, 1);
+  expect((await view(page)).span).toBeCloseTo(USUAL, 1);
   await page.waitForTimeout(700);
   await late(120);
   await expect.poll(async () => (await view(page)).span).toBeLessThan(before.span * 0.7);
