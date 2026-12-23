@@ -1681,6 +1681,13 @@ export class GameRenderer {
    */
   coverBottom = 0;
 
+  /** The most tiles across that this screen shows in play. */
+  widest(): number {
+    const out = { x: MAP_W / 2, z: MAP_H / 2, span: MAX_SPAN };
+    fitView(out, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, 0, this.landmarks.any ? LANDMARK_VIEW : 0);
+    return out.span;
+  }
+
   /** Where the view would be kept with `cover` pixels hidden at the bottom, written into `out`; the view itself stays. */
   fittedView(cover: number, out: { x: number; z: number; span: number }): { x: number; z: number; span: number } {
     out.x = this.view.x;

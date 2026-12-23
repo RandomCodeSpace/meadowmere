@@ -1447,7 +1447,8 @@ class Game {
 
   /** Sets off to where a part of the check begins. */
   private checkView(part: PartName): void {
-    const span = part === 'close' ? ZOOM_CLOSE : part === 'high' ? MAX_SPAN : ZOOM_USUAL;
+    // From high up: as far as this screen allows. Aimed further, the view would stop short in a few frames and then slide sideways.
+    const span = part === 'close' ? ZOOM_CLOSE : part === 'high' ? this.renderer.widest() : ZOOM_USUAL;
     circle(this.checkAt.x, this.checkAt.y, span, 0, this.fitted);
     const { x, z } = this.fitted;
     if (part === 'map') {

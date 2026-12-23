@@ -567,6 +567,8 @@ const learning = (state: GameState): boolean => state.era === 0;
  */
 export function handStep(state: GameState, ctx: GuideContext): GuideStep | null {
   // The map and moving buildings are no strips: there the hand rests.
+  // The player reads how the phone did, and copies it: no hand at the button that closes it.
+  if (ctx.sheet === 'phone-check') return null;
   if (ctx.sheet === 'other') return guideStep(state, ctx);
   // A Great Work in hand: where it fits.
   const room = ctx.tool.type === 'build' ? roomForWork(state, ctx.tool.kind) : null;
