@@ -852,6 +852,8 @@
   /* They never take a touch: the finger means the village behind them. */
   pointer-events: none !important;
 }
+/* There the goal has the left end of the same row. */
+#ui.narrow #toasts { max-width: calc(300 * var(--u)); }
 
 .toast {
   padding: 0;

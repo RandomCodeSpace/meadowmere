@@ -153,6 +153,8 @@ for (const [first, then, name] of [
 }
 
 test('when a deploy removes old panels-<hash>.js, a SW-cached page still opens panels and an uncached page saves and offers reload', async ({ browser }) => {
+  // Two sites and four starts of the game: half a minute alone, more beside other tests.
+  test.setTimeout(120_000);
   const site = await startPanelsSite();
   try {
     // Part 1: with Service Worker installed, panels still open from cache even after the server returns 404.

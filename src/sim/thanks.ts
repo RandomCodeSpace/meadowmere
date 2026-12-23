@@ -2,7 +2,7 @@
 // somebody who lives there thanks them for what they did in that time, with a few coins. Play time only, and only in the first ages.
 
 import { BUILDINGS, THANKS_COINS, THANKS_LAST_ERA, THANKS_MINUTES, isKind } from './defs';
-import { onWildLand, type Building, type GameState } from './state';
+import { onWildLand, type Building, type Citizen, type GameState } from './state';
 
 export interface Thanks {
   /** Game time of the last goal paid, level or thank-you. */
@@ -32,6 +32,16 @@ function collectedLast(state: GameState): string {
   return last ? `the ${BUILDINGS[last.kind].produce!.name.toLowerCase()}` : 'your work';
 }
 
+/** Who says it: somebody who is out of doors, so that the player sees them wave; with everybody at home, anybody. */
+function whoThanks({ citizens, time }: GameState): Citizen {
+  const from = Math.floor(time) % citizens.length;
+  for (let i = 0; i < citizens.length; i++) {
+    const c = citizens[(from + i) % citizens.length]!;
+    if (!c.hidden) return c;
+  }
+  return citizens[from]!;
+}
+
 /** Runs once a game second, after the goals. */
 export function stepThanks(state: GameState): void {
   if (state.era > THANKS_LAST_ERA) return;
@@ -47,6 +57,6 @@ export function stepThanks(state: GameState): void {
   if (most <= 0) return;
   const what = ['the bread', collectedLast(state), 'the fish', 'your help'][more.indexOf(most)]!;
   state.coins += THANKS_COINS;
-  state.events.push({ type: 'thanks', citizen: state.citizens[Math.floor(state.time) % state.citizens.length]!.id, what, coins: THANKS_COINS });
+  state.events.push({ type: 'thanks', citizen: whoThanks(state).id, what, coins: THANKS_COINS });
   thanksFrom(state);
 }

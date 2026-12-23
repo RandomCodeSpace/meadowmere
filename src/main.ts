@@ -2546,11 +2546,13 @@ class Game {
           this.audio.play('quest');
           break;
         case 'thanks': {
-          const home = this.state.byId.get(this.state.citizens.find((c) => c.id === event.citizen)?.home ?? 0);
-          if (home) {
-            const c = centreOf(home);
-            this.float(c.x, c.y, 2, `+${event.coins} 🪙`);
-            this.renderer.heartBurst(c.x, c.y, 1.4, 3);
+          const who = this.state.citizens.find((c) => c.id === event.citizen);
+          const home = this.state.byId.get(who?.home ?? 0);
+          if (who && home) {
+            // Where they stand and wave, or over their home.
+            const { x, y } = who.hidden ? centreOf(home) : who;
+            this.float(x, y, who.hidden ? 2 : 1.2, `+${event.coins} 🪙`);
+            this.renderer.heartBurst(x, y, who.hidden ? 1.4 : 0.7, 3);
           }
           this.renderer.wave(event.citizen, 5);
           this.hud.toast(`😊 ${villagerName(event.citizen, this.state.seed)}: thank you for ${event.what}.  +${event.coins} 🪙`, 'good');

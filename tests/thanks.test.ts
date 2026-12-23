@@ -42,6 +42,18 @@ it('comes after six minutes without a reward, from somebody who lives there, for
   expect(thanks(state)).toHaveLength(1);
 });
 
+it('comes from somebody who is out of doors, where the player sees them wave', () => {
+  const state = village();
+  for (const out of state.citizens) {
+    for (const c of state.citizens) c.hidden = c !== out;
+    state.events.length = 0;
+    state.stats.harvested++;
+    state.time += WHILE;
+    stepThanks(state);
+    expect(thanks(state)).toMatchObject([{ citizen: out.id }]);
+  }
+});
+
 it('never thanks for nothing: it waits until something is done', () => {
   const state = village();
   state.time += 3 * WHILE;
