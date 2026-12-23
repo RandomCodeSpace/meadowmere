@@ -22,7 +22,7 @@ const GIFT_ICONS: Record<SiteKind, IconName> = {
 };
 
 /** What is told when a step of a landmark is done. */
-export const STEP_WORDS: readonly string[] = ['is cleared', 'is taking shape', 'stands again'];
+export { STEP_WORDS } from '../sim/sites';
 const STEP_NAMES = ['Ruin', 'Cleared', 'Being built', 'Finished'] as const;
 
 /** A picture of it at a step. A Great Work that is not begun shows what its first step will be. */

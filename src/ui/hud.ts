@@ -17,25 +17,18 @@ import { canPutUp, givesOf, improvementCost, townHall, upgradeError, type Buildi
 import { seasonAt, skyTime } from '../sim/weather';
 import { BuildStrip, pictureOf } from './build';
 import type { ChangeEntry } from './changelog';
-import { ConfirmView } from './confirm';
-import { DetailsView, type Subject } from './details';
+import type { Subject } from './details';
 import { $, clockText, escapeHtml, number, setHtml, setText, toggle } from './dom';
 import { factsHtml } from './facts';
-import { FestivalView } from './festival';
-import { FishBookView } from './fishbook';
-import { GoalsView } from './goals';
-import { HallView, type HallTurn } from './hall';
+import type { HallTurn } from './hall';
 import { labelHtml, type Label, type LabelAct } from './labels';
-import { MoodView } from './mood';
-import { MerchantView, OrdersView, type StallHost, type StallId } from './orders';
+import { loadPanels, panelsNow, type Panels } from './lazy';
+import type { StallHost, StallId } from './orders';
 import { Panel, type PanelView } from './panel';
 import { orderSource, removalDetails, roomHelp } from './play';
 import { RESOURCES, partsBack, ruleName, shownAs, stuck, type Resource } from './resources';
 import { QuietStart } from './quiet';
-import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
-import { LandmarkView } from './landmark';
-import { SchoolView } from './school';
-import { SkyView } from './sky';
+import type { Settings, SettingsHost, SettingsTab } from './settings-types';
 import { stage, type StageRect } from './stage';
 import { progressBox, stripBox } from './strip';
 import { keepMapTapsOff } from './maptaps';
@@ -219,7 +212,7 @@ export class Hud {
     });
     this.letter.addEventListener('click', () => {
       handlers.click();
-      if (this.news.length) this.open(new NewsView(this.news));
+      if (this.news.length) this.openLazy((p) => new p.NewsView(this.news), true);
     });
     for (const id of RESOURCES) {
       $(`#stat-${id}`).addEventListener('click', () => {
@@ -237,7 +230,7 @@ export class Hud {
       if (handlers.showStep()) return;
       // While the player is new the goal says what to do, and a tap on it helps at once.
       if ((this.state?.level ?? 1) < 3) handlers.goal();
-      else this.open(new GoalsView(baseUrl, (id) => {
+      else this.openLazy((p) => new p.GoalsView(baseUrl, (id) => {
         if (id === 'festival') {
           this.showStall('festival');
           return;
@@ -263,7 +256,7 @@ export class Hud {
     });
     $('#sky').addEventListener('click', () => {
       handlers.click();
-      this.open(new SkyView());
+      this.openLazy((p) => new p.SkyView());
     });
     $('#btn-settings').addEventListener('click', () => {
       handlers.click();
@@ -334,9 +327,11 @@ export class Hud {
     if (!this.state) return;
     const { action, loss, refund, question } = removalDetails(this.state, b);
     const { id, kind } = b;
-    this.open(new ConfirmView({
-      id: 'remove', picture: pictureOf(b.construction?.kind ?? kind, this.state.era, this.baseUrl), title: question, text: loss, yes: action,
-      facts: factsHtml(partsBack(this.state, refund).map((p) => ({ icon: p.icon, text: `+${number(p.count)}`, label: `You get ${number(p.count)} ${p.name.toLowerCase()} back` }))),
+    const picture = pictureOf(b.construction?.kind ?? kind, this.state.era, this.baseUrl);
+    const facts = factsHtml(partsBack(this.state, refund).map((p) => ({ icon: p.icon, text: `+${number(p.count)}`, label: `You get ${number(p.count)} ${p.name.toLowerCase()} back` })));
+    this.openLazy((p) => new p.ConfirmView({
+      id: 'remove', picture, title: question, text: loss, yes: action,
+      facts,
       then: () => {
         const now = this.state?.byId.get(id);
         // A site may have finished while the player was deciding.
@@ -348,19 +343,21 @@ export class Hud {
   /** Opens the strip on a building the player picked, or closes it. Only main.ts calls this: it knows what is picked. */
   select(building: Building | null): void {
     if (building) this.toasts.querySelectorAll('.toast.info').forEach((el) => el.remove());
-    if (building && isKind(building.kind, 'townhall') && !building.construction) this.show(this.hallView(building));
-    else if (building && isKind(building.kind, 'school') && !building.construction) this.show(this.schoolView(building));
-    else this.show(building && this.detailsOf({ type: 'building', building }));
+    if (!building) this.show(null);
+    else if (isKind(building.kind, 'townhall') && !building.construction) this.showLazy((p) => this.hallView(p, building));
+    else if (isKind(building.kind, 'school') && !building.construction) this.showLazy((p) => this.schoolView(p, building));
+    else this.showLazy((p) => this.detailsOf(p, { type: 'building', building }));
   }
 
   /** Opens the strip for a plot of wild land, or closes it. */
   selectPlot(plot: number | null): void {
-    this.show(plot === null ? null : this.detailsOf({ type: 'plot', plot }));
+    if (plot === null) this.show(null);
+    else this.showLazy((p) => this.detailsOf(p, { type: 'plot', plot }));
   }
 
   /** Opens the strip on a resource: where it comes from, what uses it, and how fast. */
   showResource(resource: Resource): void {
-    this.open(this.detailsOf({ type: 'resource', resource }));
+    this.openLazy((p) => this.detailsOf(p, { type: 'resource', resource }));
   }
 
   /** Opens the strip on the part of the store that is full. False when nothing waits for room. */
@@ -376,30 +373,67 @@ export class Hud {
     if (hall) this.handlers.select(hall);
   }
 
+  private panelSeq = 0;
+
   /** Opens the strip on something that is not picked on the map, with the tools and whatever was open put away. */
   private open(view: PanelView | null): void {
     this.handlers.setTool({ type: 'none' });
     this.handlers.select(null);
     this.show(view);
     // Read, from the letter or from Settings.
-    if (view instanceof NewsView && this.news.length) {
+    if (view?.id === 'news' && this.news.length) {
       this.offerNews([]);
       this.handlers.newsRead();
     }
   }
 
+  /** Opens a deferred panel view synchronously once the chunk is preloaded, else as soon as it arrives. */
+  private openLazy(make: (p: Panels) => PanelView | null, isNews = false): void {
+    this.handlers.setTool({ type: 'none' });
+    this.handlers.select(null);
+    const seq = ++this.panelSeq;
+    const finish = (p: Panels): void => {
+      if (this.panelSeq !== seq) return;
+      const view = make(p);
+      this.applyView(view);
+      if ((isNews || view?.id === 'news') && this.news.length) {
+        this.offerNews([]);
+        this.handlers.newsRead();
+      }
+    };
+    const loaded = panelsNow();
+    if (loaded) finish(loaded);
+    else void loadPanels().then(finish);
+  }
+
+  private showLazy(make: (p: Panels) => PanelView | null): void {
+    const seq = ++this.panelSeq;
+    const finish = (p: Panels): void => {
+      if (this.panelSeq !== seq) return;
+      this.applyView(make(p));
+    };
+    const loaded = panelsNow();
+    if (loaded) finish(loaded);
+    else void loadPanels().then(finish);
+  }
+
   private show(view: PanelView | null): void {
+    this.panelSeq++;
+    this.applyView(view);
+  }
+
+  private applyView(view: PanelView | null): void {
     this.panel.show(view);
     if (this.state) this.panel.update(this.state);
     this.markOpen();
   }
 
-  private detailsOf(subject: Subject): DetailsView {
-    return new DetailsView(subject, this.baseUrl, (act, button, s) => this.onDetails(act, button, s));
+  private detailsOf(p: Panels, subject: Subject): PanelView {
+    return new p.DetailsView(subject, this.baseUrl, (act, button, s) => this.onDetails(act, button, s));
   }
 
-  private hallView(hall: Building): HallView {
-    return new HallView(hall, this.baseUrl, this.shownBehind, {
+  private hallView(p: Panels, hall: Building): PanelView {
+    return new p.HallView(hall, this.baseUrl, this.shownBehind, {
       show: (id) => {
         const b = this.state?.byId.get(id);
         if (b) this.handlers.show(b);
@@ -415,16 +449,16 @@ export class Hud {
           case 'orders': this.showOrders(); break;
           case 'research': this.showResearch(); break;
           case 'happiness': this.showHappiness(); break;
-          case 'sky': this.open(new SkyView()); break;
+          case 'sky': this.openLazy((m) => new m.SkyView()); break;
         }
       },
     });
   }
 
-  private schoolView(school: Building): SchoolView {
-    return new SchoolView(school, this.baseUrl, {
+  private schoolView(p: Panels, school: Building): PanelView {
+    return new p.SchoolView(school, this.baseUrl, {
       research: (tech) => this.handlers.research(tech),
-      stop: (tech) => this.open(new ConfirmView({
+      stop: (tech) => this.openLazy((m) => new m.ConfirmView({
         id: 'research-stop', picture: techIcon(tech), title: `Stop studying ${TECHS[tech].name}?`, yes: 'Stop it',
         text: 'You lose the time, not the price.', then: () => this.handlers.research(null),
       }, () => this.handlers.select(school))),
@@ -695,7 +729,7 @@ export class Hud {
   }
 
   showSettings(tab: SettingsTab = 'play'): void {
-    this.open(new SettingsView(this.settingsHost, tab));
+    this.openLazy((p) => new p.SettingsView(this.settingsHost, tab));
   }
 
   /** The cloud has something new to say: an open Settings strip shows it. */
@@ -704,11 +738,11 @@ export class Hud {
   }
 
   cloudChoice(local: SaveData, remote?: SaveData): void {
-    this.open(new CloudView(this.settingsHost, { local, remote }));
+    this.openLazy((p) => new p.CloudView(this.settingsHost, { local, remote }));
   }
 
   cloudHistory(earlier: Earlier[]): void {
-    this.open(new CloudView(this.settingsHost, { earlier }));
+    this.openLazy((p) => new p.CloudView(this.settingsHost, { earlier }));
   }
 
   /** What changed in the latest updates, shown after one. */
@@ -726,14 +760,14 @@ export class Hud {
   /** `first` is the wish that was tapped. */
   private showStall(id: StallId, first = 0): void {
     const host = this.stallHost;
-    this.open(id === 'orders' ? new OrdersView(host, first) : id === 'merchant' ? new MerchantView(host)
-      : id === 'festival' ? new FestivalView(host, this.baseUrl)
-      : new FishBookView(host));
+    this.openLazy((p) => (id === 'orders' ? new p.OrdersView(host, first) : id === 'merchant' ? new p.MerchantView(host)
+      : id === 'festival' ? new p.FestivalView(host, this.baseUrl)
+      : new p.FishBookView(host)));
   }
 
   /** Opens the strip of a landmark or a Great Work. Only main.ts calls this: it brings the place itself into sight. */
   showSite(kind: SiteKind): void {
-    this.open(new LandmarkView(kind, this.baseUrl, (which, what) => this.handlers.bringTo(which, what), (which) => this.handlers.placeWork(which)));
+    this.openLazy((p) => new p.LandmarkView(kind, this.baseUrl, (which, what) => this.handlers.bringTo(which, what), (which) => this.handlers.placeWork(which)));
   }
 
   /** Goes to the school, whose strip says what it teaches, or to building one. */
@@ -757,7 +791,7 @@ export class Hud {
 
   showMerchant(): void { this.showStall('merchant'); }
 
-  showHappiness(): void { this.open(new MoodView((home) => this.handlers.show(home))); }
+  showHappiness(): void { this.openLazy((p) => new p.MoodView((home) => this.handlers.show(home))); }
 
   /** Shows where a resource comes from: the building that makes it, or what to build or sow. */
   private showSource(what: Stored): void {

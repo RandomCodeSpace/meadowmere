@@ -76,7 +76,19 @@ export default defineConfig({
   base: './',
   // models.bin and the menu thumbnails are made from art/ on every dev start and build.
   plugins: [gameAssets(), offlineServiceWorker()],
-  build: { target: 'es2022', chunkSizeWarningLimit: 900 },
+  build: {
+    target: 'es2022',
+    chunkSizeWarningLimit: 900,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'three', test: /[\\/]node_modules[\\/]three[\\/]/ },
+          ],
+        },
+      },
+    },
+  },
   server: { host: true },
   preview: { host: true },
   // Some tests render every model or play the balance bot: about a second on a

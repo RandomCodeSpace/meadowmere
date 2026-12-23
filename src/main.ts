@@ -1,7 +1,6 @@
 // Wires everything together: loads models and the saved village, runs the
 // fixed-step simulation, and turns touches into game actions.
 
-import { NEWEST_CHANGE, unseenChanges } from './ui/changelog';
 import type { GameAudio, Sfx } from './audio';
 import { emptyMix, worldMix, type WorldMix } from './world-mix';
 import { Controls, type Point } from './input/controls';
@@ -13,8 +12,7 @@ import { worksFromLink } from './render/greatworkview';
 import { isGreatWork } from './sim/greatworks';
 import { improveAll, improveAllPlan, stopImproveAll } from './sim/improve';
 import { FINISHED } from './sim/landmarks';
-import { bringTo, isWork, siteOf, siteOfGoal, siteSpot, type SiteKind } from './sim/sites';
-import { STEP_WORDS } from './ui/landmark';
+import { STEP_WORDS, bringTo, isWork, siteOf, siteOfGoal, siteSpot, type SiteKind } from './sim/sites';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, GREAT_WORKS, GREAT_WORK_STEPS, LANDMARKS, MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, FESTIVALS, type BuildingKind, type CropKind,
@@ -56,12 +54,13 @@ import { roomHelp, wishHelp } from './ui/play';
 import { techIcon } from './ui/techs';
 import { compact, formatTime } from './ui/dom';
 import { goalPlace, stepPlace } from './ui/goalplace';
-import { Editor } from './ui/editor';
-import { EditStrip } from './ui/editstrip';
-import { VillageMap } from './ui/map';
+import type { Editor } from './ui/editor';
+import type { EditStrip } from './ui/editstrip';
+import { loadPanels, panelsNow, type Panels } from './ui/lazy';
+import type { VillageMap } from './ui/map';
 import { Newcomer } from './ui/newcomer';
 import { materialCost, shortMaterialToast } from './ui/resources';
-import { DEFAULT_SETTINGS, type Settings, type Sharpness } from './ui/settings';
+import { DEFAULT_SETTINGS, type Settings, type Sharpness } from './ui/settings-types';
 import { stage, type StageRect } from './ui/stage';
 import { progressBox, stripBox } from './ui/strip';
 import { AgeMoment } from './moment';
@@ -254,7 +253,8 @@ class Game {
     fromX: number; fromZ: number; toX: number; toZ: number; t: number; cover?: number;
     zoom?: { from: number; to: number }; seconds?: number; end?: () => void;
   } | null = null;
-  private map: VillageMap;
+  private map: VillageMap | null = null;
+  private get mapOpen(): boolean { return this.map?.isOpen ?? false; }
   /** The village is being rearranged: time stands still, and fingers and the picture belong to the editor's draft. */
   private editor: Editor | null = null;
   private strip: EditStrip | null = null;
@@ -415,27 +415,6 @@ class Game {
       this.showSuggestion();
     });
 
-    this.map = new VillageMap(document.getElementById('ui')!, {
-      go: (place, kind) => {
-        this.map.close();
-        if (kind === 'hall') this.goHome();
-        else this.goTo(kind === 'stuck' ? { ...place, building: undefined } : place);
-        if (kind === 'stuck') this.hud.showStuck();
-        if (kind === 'goal') this.guide.ask();
-      },
-      leave: () => this.flyBack(),
-      goal: () => goalPlace(this.state),
-      edit: () => {
-        this.flyBack();
-        this.edit();
-      },
-      project: (x, y) => renderer.groundToScreen(x, y),
-      click: () => {
-        this.audio.unlock();
-        this.audio.play('tap');
-      },
-    });
-
     this.controls = new Controls(canvas, renderer, {
       press: () => {
         this.audio.unlock();
@@ -453,7 +432,7 @@ class Game {
       strokeEnd: (p, cancelled) => (this.editor ? this.editor.strokeEnd(p, cancelled) : this.strokeEnd(p, cancelled)),
       tap: (p) => {
         if (renderer.world) {
-          if (this.map.isOpen) this.map.tap(p.gx, p.gy);
+          if (this.map?.isOpen) this.map.tap(p.gx, p.gy);
         } else if (this.editor) this.editor.tap(p);
         else this.tap(p);
       },
@@ -465,7 +444,7 @@ class Game {
       // close an open sheet, panel or bubble.
       cancel: () => {
         if (this.editor) this.editor.release();
-        else if (this.map.isOpen) this.flyBack();
+        else if (this.mapOpen) this.flyBack();
         else if (this.tool.type !== 'none') this.setTool({ type: 'none' });
         else if (this.hud.sheetKind) this.hud.closeSheet();
         else {
@@ -514,7 +493,7 @@ class Game {
     });
     // A step of a landmark or a Great Work is done: the camera glides there, and as it arrives the step springs up.
     const rises = (site: { x: number; z: number; tall?: number }): void => {
-      if (this.editor || this.stroke || this.map.isOpen || this.tool.type !== 'none' || renderer.eraAnimating || this.moment.active) return;
+      if (this.editor || this.stroke || this.mapOpen || this.tool.type !== 'none' || renderer.eraAnimating || this.moment.active) return;
       this.closeBubble();
       this.glideTo(site.x, site.z, site.tall ? this.freeArea() : null, undefined, site.tall);
     };
@@ -528,17 +507,19 @@ class Game {
     else this.hud.quiet.begin(this.state);
     this.hud.update(this.state);
     this.hud.loaded();
-    // What's new since this player's last version waits in a letter; a brand-new village needs no history.
-    try {
-      if (saved) this.hud.offerNews(unseenChanges(localStorage.getItem(WHATS_NEW_KEY)));
-      else this.newsRead();
-    } catch { /* No storage: skip the note. */ }
     requestAnimationFrame((now) => {
       this.frame(now);
       // Said after the first picture: that one takes long on a slow phone, and the words would be gone before anybody could read them.
       if (loaded && saved) this.welcomeBack(Date.now() - saved.savedAt);
       const word = NOT_WHOLE[how];
       if (word) this.hud.toast(word, 'bad');
+      // Warm the deferred UI panels chunk right after the first frame, and check What's new once it arrives.
+      void loadPanels().then((p) => {
+        try {
+          if (saved) this.hud.offerNews(p.unseenChanges(localStorage.getItem(WHATS_NEW_KEY)));
+          else localStorage.setItem(WHATS_NEW_KEY, p.NEWEST_CHANGE);
+        } catch { /* No storage: skip the note. */ }
+      }).catch(() => undefined);
       // Start background next-age loading and offline caching strictly after the first frame has rendered.
       setTimeout(() => {
         this.prefetchAges();
@@ -708,7 +689,14 @@ class Game {
   }
 
   private newsRead(): void {
-    try { localStorage.setItem(WHATS_NEW_KEY, NEWEST_CHANGE); } catch { /* The letter comes again next time. */ }
+    const loaded = panelsNow();
+    if (loaded) {
+      try { localStorage.setItem(WHATS_NEW_KEY, loaded.NEWEST_CHANGE); } catch { /* The letter comes again next time. */ }
+    } else {
+      void loadPanels().then((p) => {
+        try { localStorage.setItem(WHATS_NEW_KEY, p.NEWEST_CHANGE); } catch { /* The letter comes again next time. */ }
+      }).catch(() => undefined);
+    }
   }
 
   /** After a while away: the village stood still, and this is what it was busy with. Nothing is ever lost or missed. */
@@ -1079,27 +1067,59 @@ class Game {
   /** Where the camera was when it set off to show the whole world. */
   private before = { x: 0, z: 0, span: ZOOM_USUAL };
 
+  private ensureMap(p: Panels): VillageMap {
+    if (!this.map) {
+      this.map = new p.VillageMap(document.getElementById('ui')!, {
+        go: (place, kind) => {
+          this.map?.close();
+          if (kind === 'hall') this.goHome();
+          else this.goTo(kind === 'stuck' ? { ...place, building: undefined } : place);
+          if (kind === 'stuck') this.hud.showStuck();
+          if (kind === 'goal') this.guide.ask();
+        },
+        leave: () => this.flyBack(),
+        goal: () => goalPlace(this.state),
+        edit: () => {
+          this.flyBack();
+          this.edit();
+        },
+        project: (x, y) => this.renderer.groundToScreen(x, y),
+        click: () => {
+          this.audio.unlock();
+          this.audio.play('tap');
+        },
+      });
+    }
+    return this.map;
+  }
+
   /** The map button: the camera flies up until the whole world shows, and the pins come out (see src/ui/map.ts). */
   private flyUp(): void {
-    if (this.map.isOpen || this.editor || this.renderer.eraAnimating || this.pendingEra !== null) return;
-    this.setTool({ type: 'none' });
-    this.closeBubble();
-    this.select(null);
-    const r = this.renderer;
-    // On the way back down from the last look the camera has not been anywhere new.
-    if (!r.world) Object.assign(this.before, r.view);
-    this.moment.drop();
-    this.leads = false;
-    r.coverBottom = 0;
-    r.world = true;
-    this.map.open(this.state);
-    const to = r.worldView(this.fitted);
-    this.fly(to.x, to.z, to.span, () => this.map.arrived());
+    const run = (p: Panels): void => {
+      if (this.mapOpen || this.editor || this.renderer.eraAnimating || this.pendingEra !== null) return;
+      this.setTool({ type: 'none' });
+      this.closeBubble();
+      this.select(null);
+      const r = this.renderer;
+      // On the way back down from the last look the camera has not been anywhere new.
+      if (!r.world) Object.assign(this.before, r.view);
+      this.moment.drop();
+      this.leads = false;
+      r.coverBottom = 0;
+      r.world = true;
+      const map = this.ensureMap(p);
+      map.open(this.state);
+      const to = r.worldView(this.fitted);
+      this.fly(to.x, to.z, to.span, () => map.arrived());
+    };
+    const loaded = panelsNow();
+    if (loaded) run(loaded);
+    else void loadPanels().then(run);
   }
 
   /** Puts the map away, back to where the camera was. Does nothing while it is not open. */
   private flyBack(): void {
-    if (!this.map.isOpen) return;
+    if (!this.map?.isOpen) return;
     this.map.close();
     this.fly(this.before.x, this.before.z, this.before.span);
   }
@@ -1249,7 +1269,7 @@ class Game {
     const over = this.bubble?.target;
     this.guideCtx.label = over?.type === 'building' ? over.id : !!over && over.type !== 'newcomer';
     this.guideCtx.wish = this.wished;
-    this.guideCtx.sheet = this.map.isOpen || this.editor ? 'other' : this.hud.sheetKind;
+    this.guideCtx.sheet = this.mapOpen || this.editor ? 'other' : this.hud.sheetKind;
     return this.guideCtx;
   }
 
@@ -1334,60 +1354,65 @@ class Game {
 
   /** Starts editing the village, with a building already picked up when the player chose Move on it. */
   private edit(pickUp?: Building): void {
-    if (this.editor || this.renderer.eraAnimating || this.pendingEra !== null) return;
-    this.setTool({ type: 'none' });
-    this.closeBubble();
-    this.select(null);
-    this.flyBack();
-    this.moment.drop();
-    const r = this.renderer;
-    const point = (sx: number, sy: number): Point => {
-      const g = r.screenToGround(sx, sy);
-      return { gx: g.x, gy: g.y, sx, sy };
+    const run = (p: Panels): void => {
+      if (this.editor || this.renderer.eraAnimating || this.pendingEra !== null) return;
+      this.setTool({ type: 'none' });
+      this.closeBubble();
+      this.select(null);
+      this.flyBack();
+      this.moment.drop();
+      const r = this.renderer;
+      const point = (sx: number, sy: number): Point => {
+        const g = r.screenToGround(sx, sy);
+        return { gx: g.x, gy: g.y, sx, sy };
+      };
+      const strip = new p.EditStrip(document.getElementById('ui')!, (kind) => pictureOf(kind, this.state.era, import.meta.env.BASE_URL), {
+        sweep: () => this.editor?.sweep(),
+        putAwaySelected: () => this.editor?.putAwaySelected(),
+        undo: () => this.editor?.undo(),
+        cancel: () => this.editor?.cancel(),
+        done: () => this.editor?.done(),
+        take: (kind) => this.editor?.take(kind),
+        pull: (kind, sx, sy) => this.editor?.pull(kind, point(sx, sy)),
+        pullTo: (sx, sy) => this.editor?.strokeMove(point(sx, sy)),
+        pullEnd: (sx, sy, cancelled) => this.editor?.strokeEnd(point(sx, sy), cancelled),
+        click: () => this.audio.play('tap'),
+      });
+      this.strip = strip;
+      this.menuEls.push(strip.el);
+      document.getElementById('ui')!.classList.add('editing');
+      this.editor = new p.Editor(this.state, {
+        renderer: r,
+        refuse: (error, kind) => this.refuse(error, kind),
+        say: (text, kind) => this.hud.toast(text, kind),
+        sound: (name) => this.audio.play(name),
+        sight: () => {
+          const free = this.freeArea();
+          return (x, y) => !!free && this.inSight(x, y, free);
+        },
+        middle: () => r.screenToGround(stage.width / 2, stage.height * 0.45),
+        overStrip: (sx, sy) => this.overStrip(sx, sy),
+        goTo: (b) => {
+          const c = centreOf(b);
+          this.glideTo(c.x, c.y);
+        },
+        changed: () => {
+          if (this.editor) strip.show(this.editor.view);
+        },
+        close: (applied) => {
+          this.endEdit();
+          if (!applied) return;
+          this.save();
+          this.hud.toast('The village is rearranged.', 'good');
+        },
+      }, pickUp);
+      r.continueWith(this.editor.edit.state);
+      r.setArranging(this.editor.edit.state);
+      strip.show(this.editor.view);
     };
-    const strip = new EditStrip(document.getElementById('ui')!, (kind) => pictureOf(kind, this.state.era, import.meta.env.BASE_URL), {
-      sweep: () => this.editor?.sweep(),
-      putAwaySelected: () => this.editor?.putAwaySelected(),
-      undo: () => this.editor?.undo(),
-      cancel: () => this.editor?.cancel(),
-      done: () => this.editor?.done(),
-      take: (kind) => this.editor?.take(kind),
-      pull: (kind, sx, sy) => this.editor?.pull(kind, point(sx, sy)),
-      pullTo: (sx, sy) => this.editor?.strokeMove(point(sx, sy)),
-      pullEnd: (sx, sy, cancelled) => this.editor?.strokeEnd(point(sx, sy), cancelled),
-      click: () => this.audio.play('tap'),
-    });
-    this.strip = strip;
-    this.menuEls.push(strip.el);
-    document.getElementById('ui')!.classList.add('editing');
-    this.editor = new Editor(this.state, {
-      renderer: r,
-      refuse: (error, kind) => this.refuse(error, kind),
-      say: (text, kind) => this.hud.toast(text, kind),
-      sound: (name) => this.audio.play(name),
-      sight: () => {
-        const free = this.freeArea();
-        return (x, y) => !!free && this.inSight(x, y, free);
-      },
-      middle: () => r.screenToGround(stage.width / 2, stage.height * 0.45),
-      overStrip: (sx, sy) => this.overStrip(sx, sy),
-      goTo: (b) => {
-        const c = centreOf(b);
-        this.glideTo(c.x, c.y);
-      },
-      changed: () => {
-        if (this.editor) strip.show(this.editor.view);
-      },
-      close: (applied) => {
-        this.endEdit();
-        if (!applied) return;
-        this.save();
-        this.hud.toast('The village is rearranged.', 'good');
-      },
-    }, pickUp);
-    r.continueWith(this.editor.edit.state);
-    r.setArranging(this.editor.edit.state);
-    strip.show(this.editor.view);
+    const loaded = panelsNow();
+    if (loaded) run(loaded);
+    else void loadPanels().then(run);
   }
 
   private overStrip(sx: number, sy: number): boolean {
@@ -2427,7 +2452,7 @@ class Game {
   private beginEraTransition(fromEra: number, toEra: number): void {
     // Seen from where the player was, not from up over the whole world.
     if (this.renderer.world) {
-      this.map.close();
+      this.map?.close();
       this.glide = null;
       this.renderer.world = false;
       Object.assign(this.renderer.view, this.before);
@@ -2554,7 +2579,7 @@ class Game {
       }
     }
     // Down again from the whole world: from here on the view keeps to its limits.
-    if (this.renderer.world && !this.map.isOpen && !this.glide) {
+    if (this.renderer.world && !this.mapOpen && !this.glide) {
       this.renderer.world = false;
       this.renderer.applyView();
     }
@@ -2602,7 +2627,7 @@ class Game {
         this.showSuggestion();
       }
       if (this.hud.sheetKind) this.flyBack();
-      this.map.update(this.state);
+      this.map?.update(this.state);
     }
     this.guide.frame();
     this.renderer.words.hand = this.guide.words;
