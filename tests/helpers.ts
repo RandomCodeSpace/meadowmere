@@ -2,6 +2,7 @@
 
 import { BASE_KIND, BUILDINGS, DAY_SECONDS, DAY_START, MAP_H, MAP_W, REQUESTS, REQUEST_STAY, type BuildingKind, type RequestKind, type Stored } from '../src/sim/defs';
 import { leftBehind, upToDate } from '../src/sim/eras';
+import { QUESTS } from '../src/sim/quests';
 import { requestHave } from '../src/sim/requests';
 import { learn } from '../src/sim/research';
 import { recompute, stepEconomy } from '../src/sim/sim';
@@ -106,4 +107,9 @@ export function deeds(s: GameState, id = 0): string {
     s.buildings.length, s.buildings.filter((x) => x.improvement).length, s.owned.join(''), s.stats.filled, s.stats.caravans, s.stats.traded, s.waterside.caught, s.ships.slots.map(({ ship }) => ship?.id),
     b?.crop?.kind, b?.crop?.plantedAt, b?.batchStart, b?.assign,
   ]);
+}
+
+/** A village whose hall a test raised by hand: the goals of its ages count as paid. Else they pay in the first second of play, between two looks at the coins. */
+export function agesPaid(state: GameState, era: number): void {
+  for (const q of QUESTS) if (q.era !== undefined && q.era <= era && !state.goalsPaid.includes(q.id)) state.goalsPaid.push(q.id);
 }
