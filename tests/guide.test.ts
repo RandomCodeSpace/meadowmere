@@ -275,6 +275,20 @@ describe('the hand while the goal waits', () => {
     expect(handStep(state, { ...none, sheet: 'settings' })).toBeNull();
   });
 
+  it('does not go from Build to a ripe field and back while the food swings round five minutes of it', () => {
+    const { state, field } = waiting();
+    field.crop!.plantedAt = -1e6;
+    const home = state.buildings.find((b) => b.kind === 'cottage')!;
+    Object.assign(home, { residents: 3, happiness: 60, needs: { food: 1, water: 1, jobs: 1, market: 1, beauty: 0 } });
+    Object.assign(state, { level: 4, population: 3, housing: 4, happiness: 60, coins: 1000, food: 30 });
+    expect(handStep(state, none)).toMatchObject({ kind: 'tool', tool: 'build', building: 'flowerbed' });
+    state.food = 29;
+    expect(handStep(state, none)).toMatchObject({ kind: 'tile', id: field.id });
+    expect(handStep(state, building('flowerbed'))).toMatchObject({ kind: 'place', building: 'flowerbed' });
+    state.food = 14;
+    expect(handStep(state, building('flowerbed'))).toMatchObject({ kind: 'tile', id: field.id });
+  });
+
   it('sees a new home that nobody wants, whatever the mood of those who live elsewhere', () => {
     const { state } = waiting();
     const far = place(state, 'cottage', -4, 7);
@@ -412,9 +426,14 @@ describe('the hand leads to the end of what can be done', () => {
     field.crop!.plantedAt = -1e6;
     const ctx: GuideContext = { tool: { type: 'none' }, selected: null };
     expect(handStep(state, ctx)).toMatchObject({ kind: 'tool', tool: 'build', building: 'well', text: 'Water for the empty home' });
-    // Hunger comes first.
-    state.food = population;
+    // Food for five minutes comes first. But the well, once begun, is not dropped when the villagers have a bite: only when half of that is gone.
+    state.food = state.population * 10 - 1;
     expect(handStep(state, ctx)).toMatchObject({ kind: 'tile', id: field.id });
+    ctx.tool = { type: 'build', kind: 'well' };
+    expect(handStep(state, ctx)).toMatchObject({ kind: 'place', building: 'well' });
+    state.food = state.population * 5 - 1;
+    expect(handStep(state, ctx)).toMatchObject({ kind: 'tile', id: field.id });
+    putAway(ctx);
     state.food = population * 20;
     const wells = buildingIndex(state).wells.length;
     lead(state, ctx, () => buildingIndex(state).wells.length > wells);

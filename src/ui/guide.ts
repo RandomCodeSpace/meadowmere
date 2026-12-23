@@ -215,6 +215,11 @@ export function goalMood(state: GameState): boolean {
 /** Food for this many meals of every villager (five minutes) stays in the store: the hand never leads into hunger. */
 const MEALS = 10;
 const hungry = (state: GameState, taken = 0): boolean => state.population > 0 && state.food - taken < state.population * MEALS;
+/**
+ * Food comes before a building; once the player has begun with one, only when half of that food is gone. With a slow player the
+ * food swings round the line, and the hand went from Build to a ripe field and back for an hour.
+ */
+const foodFirst = (state: GameState, ctx: GuideContext): boolean => state.food < state.population * (ctx.tool.type === 'build' ? MEALS / 2 : MEALS);
 
 /**
  * The first wish that can be granted and leaves the villagers enough to eat and
@@ -381,7 +386,7 @@ function needFlow(state: GameState, ctx: GuideContext): GuideStep | null {
  * harvest, or a slow player with a ripe field at every tap waits for ever. Food for five minutes comes first.
  */
 function emptyFlow(state: GameState, ctx: GuideContext): GuideStep | null {
-  return hungry(state) || !unwanted(state) ? null : needFlow(state, ctx);
+  return foodFirst(state, ctx) || !unwanted(state) ? null : needFlow(state, ctx);
 }
 
 /** Sowing an empty field: with `want`, that crop (an order asks for it); otherwise the seed in hand, or wheat. */
@@ -957,7 +962,7 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
   const people = peopleGoal(id);
   if (people) {
     // Hungry villagers stop paying and nobody moves in: food first.
-    if (hungry(state)) return harvestFlow(state, ctx);
+    if (foodFirst(state, ctx)) return harvestFlow(state, ctx);
     if (state.housing < people.people) return buildFlow(state, ctx, 'cottage') ?? bedsFlow(state, ctx, people.people);
     if (unhappyFor(state, people)) return needFlow(state, ctx);
   }
