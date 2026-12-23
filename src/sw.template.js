@@ -9,6 +9,7 @@
 const VERSION = '__VERSION__';
 const CORE_ASSETS = "__CORE_ASSETS__";
 const AGE_ASSETS = "__AGE_ASSETS__";
+const MENU_THUMBS = "__MENU_THUMBS__";
 const STATIC_HASHES = "__STATIC_HASHES__";
 const CACHE = `meadowmere-${VERSION}`;
 const HASHES_KEY = './__hashes__';
@@ -16,6 +17,11 @@ const ALL_AGE_URLS = Object.values(AGE_ASSETS).flat();
 const KNOWN = new Set(
   ['./', ...CORE_ASSETS, ...ALL_AGE_URLS].map((url) => new URL(url, self.location.href).href),
 );
+// 1x1 transparent PNG returned on an offline thumbnail miss so <img> stays quiet
+// (no console error, no broken-image icon) and is never stored in cache.
+const EMPTY_PNG = Uint8Array.from(atob(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+), (c) => c.charCodeAt(0));
 
 /** True when a URL carries a content hash in its filename (immutable across releases). */
 function isHashedUrl(absUrl) {
@@ -103,16 +109,19 @@ async function storeAsset(cache, url, old) {
 /** Timestamp of the most recent page navigation so background caching yields during startup. */
 let lastNavAt = 0;
 
-/** Caches URLs not yet stored in `CACHE` one at a time; never fails on a dropped link. */
+/** Caches URLs not yet stored in `CACHE` (small pictures in batches of 6, large packs one at a time); never fails on a dropped link. */
 async function cacheMissing(urls) {
   const cache = await caches.open(CACHE);
   const existing = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
+  const pending = [];
+  const seen = new Set();
   for (const url of urls) {
     const abs = new URL(url, self.location.href);
-    if (existing.has(abs.pathname)) continue;
-    while (Date.now() - lastNavAt < 2500) {
-      await new Promise((r) => setTimeout(r, 250));
-    }
+    if (existing.has(abs.pathname) || seen.has(abs.pathname)) continue;
+    seen.add(abs.pathname);
+    pending.push({ url, abs });
+  }
+  const fetchOne = async ({ url, abs }) => {
     try {
       const req = new Request(url, { cache: isHashedUrl(abs.href) ? 'default' : 'reload' });
       const response = await fetch(req);
@@ -123,24 +132,51 @@ async function cacheMissing(urls) {
     } catch {
       // Offline or flaky link: keep playing, retry on the next trigger.
     }
+  };
+  const SMALL_BATCH = 6;
+  for (let i = 0; i < pending.length;) {
+    while (Date.now() - lastNavAt < 2500) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (pending[i].url.endsWith('.bin')) {
+      await fetchOne(pending[i++]);
+      continue;
+    }
+    const batch = [];
+    while (i < pending.length && batch.length < SMALL_BATCH && !pending[i].url.endsWith('.bin')) {
+      batch.push(pending[i++]);
+    }
+    await Promise.all(batch.map(fetchOne));
   }
 }
 
 let ageCacheQueue = Promise.resolve();
-function queueAgeCaching(priorityAges) {
-  const order = [];
+function queueAgeCaching(priorityAges, ownAge) {
+  const ageKeys = ['2', '3', '4', '5', '6', '7'].filter((k) => AGE_ASSETS[k]);
+  const otherKeys = Object.keys(AGE_ASSETS).filter((k) => !ageKeys.includes(k)).sort();
+  const orderedAges = [];
   const seen = new Set();
   for (const age of priorityAges ?? []) {
     const key = String(age);
     if (AGE_ASSETS[key] && !seen.has(key)) {
       seen.add(key);
-      order.push(key);
+      orderedAges.push(key);
     }
   }
-  for (const key of Object.keys(AGE_ASSETS).sort()) {
-    if (!seen.has(key)) order.push(key);
+  for (const key of ageKeys) {
+    if (!seen.has(key)) orderedAges.push(key);
   }
-  const urls = order.flatMap((key) => AGE_ASSETS[key]);
+  const isThumb = (u) => u.includes('/thumbs/');
+  const villageAge = String(ownAge ?? priorityAges?.[0] ?? 1);
+  // 1. Menu pictures of the village's own age right away (before models, other ages, and landmarks).
+  // 2. Remaining menu pictures of priority and other ages.
+  // 3. Model packs of priority ages, then other ages, then festivals/landmarks/Great Works/extra.
+  const urls = [
+    ...(MENU_THUMBS[villageAge] ?? []),
+    ...orderedAges.flatMap((key) => AGE_ASSETS[key].filter(isThumb)),
+    ...orderedAges.flatMap((key) => AGE_ASSETS[key].filter((u) => !isThumb(u))),
+    ...otherKeys.flatMap((key) => AGE_ASSETS[key]),
+  ];
   ageCacheQueue = ageCacheQueue.then(() => cacheMissing(urls)).catch(() => undefined);
   return ageCacheQueue;
 }
@@ -182,7 +218,7 @@ self.addEventListener('message', (event) => {
   if (event.data === 'skip-waiting') {
     self.skipWaiting();
   } else if (event.data && event.data.type === 'cache-all-ages') {
-    event.waitUntil(queueAgeCaching(event.data.priority));
+    event.waitUntil(queueAgeCaching(event.data.priority, event.data.age));
   }
 });
 
@@ -197,10 +233,20 @@ self.addEventListener('fetch', (event) => {
       return fetch(request).then((response) => {
         const url = new URL(request.url);
         if (response.ok && KNOWN.has(url.origin + url.pathname)) {
-          void cache.put(request, response.clone()).catch(() => undefined);
+          const key = url.search ? new Request(url.origin + url.pathname) : request;
+          void cache.put(key, response.clone()).catch(() => undefined);
         }
         return response;
-      }).catch(() => (request.mode === 'navigate' ? cache.match('./index.html') : Response.error()));
+      }).catch(() => {
+        if (request.mode === 'navigate') return cache.match('./index.html');
+        if (/\/thumbs\/[^/]+\.png$/.test(new URL(request.url).pathname)) {
+          return new Response(EMPTY_PNG, {
+            status: 200,
+            headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' },
+          });
+        }
+        return Response.error();
+      });
     })),
   );
 });

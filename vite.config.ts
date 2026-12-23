@@ -3,6 +3,8 @@ import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
+import { menuThumbKeys } from './src/render/pack.ts';
+import { LAST_AGE } from './src/sim/looks.ts';
 import { gameAssets } from './tools/assets.mjs';
 
 /**
@@ -39,8 +41,10 @@ function offlineServiceWorker(): Plugin {
       }
       const version = hash.digest('hex').slice(0, 12);
       const coreAssets: string[] = ['./index.html'];
+      const coreSet = new Set<string>(coreAssets);
       const ageAssets: Record<string, string[]> = {};
       const staticHashes: Record<string, string> = {};
+      const thumbUrlByKey = new Map<string, string>();
       const hashedRe = /^(?:assets\/.+-[A-Za-z0-9_-]{6,}\.(?:js|css)|(?:models-(?:base|a[1-7]|festivals|landmarks|tower_of_light|wind_garden|sky_lift)|land)\.[0-9a-f]{8}\.bin|thumbs\/.+\.[0-9a-f]{8}\.png)$/;
       const deferredExtraRe = /^(?:probe\.html|icons\/(?:research\.webp|emblems\.webp|icon-(?:192|512|maskable-512)\.png|apple-touch-icon\.png))$/;
       for (const file of assets) {
@@ -56,8 +60,13 @@ function offlineServiceWorker(): Plugin {
         const extra = deferredExtraRe.test(file);
         const age = match?.[1] ?? match?.[2] ?? work?.[1] ?? (festival ? 'festivals' : landmark ? 'landmarks' : extra ? 'extra' : undefined);
         const url = `./${file}`;
+        const thumbMatch = /^thumbs\/([a-z0-9_]+)\.[0-9a-f]{8}\.png$/.exec(file);
+        if (thumbMatch) thumbUrlByKey.set(thumbMatch[1]!, url);
         if (age) (ageAssets[age] ??= []).push(url);
-        else coreAssets.push(url);
+        else {
+          coreAssets.push(url);
+          coreSet.add(url);
+        }
         // Unhashed static assets (icons, fonts, manifest) carry their content hash so
         // future releases can copy them from the previous cache instead of downloading again.
         // ./ and index.html are always fetched fresh on every release.
@@ -65,17 +74,28 @@ function offlineServiceWorker(): Plugin {
           staticHashes[url] = fileHash.get(file)!;
         }
       }
-      // Store index.html and the deferred audio/panels chunks in the first SW install batch
-      // so tapping offline right after a start or update never hits an uncached script.
+      // Menu pictures needed in Build for each age that are not already in CORE_ASSETS
+      // (e.g. locked opening-age cards in age 1 such as tavern_a2/bakery_a2, and age N cards in age N).
+      const menuThumbs: Record<string, string[]> = {};
+      for (let age = 1; age <= LAST_AGE; age++) {
+        menuThumbs[String(age)] = menuThumbKeys(age)
+          .map((key) => thumbUrlByKey.get(key))
+          .filter((url): url is string => !!url && !coreSet.has(url));
+      }
+      // Store index.html and the deferred audio/panels chunks in the first SW install batch,
+      // followed by the remaining scripts/CSS and the age-1 menu pictures before fonts/models.
       const priority = (url: string): number =>
         url === './index.html' ? 0
           : /^\.\/assets\/(?:audio|panels)-/.test(url) ? 1
-          : 2;
+          : url.startsWith('./assets/') ? 2
+          : url.startsWith('./thumbs/') ? 3
+          : 4;
       coreAssets.sort((a, b) => priority(a) - priority(b));
       const source = readFileSync('src/sw.template.js', 'utf8')
         .replace('__VERSION__', version)
         .replace('"__CORE_ASSETS__"', JSON.stringify(coreAssets))
         .replace('"__AGE_ASSETS__"', JSON.stringify(ageAssets))
+        .replace('"__MENU_THUMBS__"', JSON.stringify(menuThumbs))
         .replace('"__STATIC_HASHES__"', JSON.stringify(staticHashes));
       writeFileSync(join(outDir, 'sw.js'), source);
     },
