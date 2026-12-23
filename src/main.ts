@@ -4,6 +4,7 @@
 import type { GameAudio, Sfx } from './audio';
 import { emptyMix, worldMix, type WorldMix } from './world-mix';
 import { Controls, type Point } from './input/controls';
+import { onTheWay } from './input/way';
 import { ModelLibrary } from './render/models';
 import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN, type SceneCue } from './render/renderer';
@@ -20,7 +21,7 @@ import {
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
-import { fieldTaken } from './sim/stroke';
+import { fieldTaken, STROKE_LEAST } from './sim/stroke';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { listWords } from './sim/seasons';
 import { fairMorningSeed, seasonAt, skyTime, sunUp, weatherAt } from './sim/weather';
@@ -115,7 +116,7 @@ const PLACE_MESSAGES: Record<PlaceError, string> = {
  * has `begun`: the finger moved a little, or lifted again as a tap. That way
  * the first finger of a two-finger pinch never places, plants or picks anything.
  */
-type Stroke = { start: Point; begun: boolean } & (
+type Stroke = { start: Point; begun: boolean; was?: Point } & (
   | { type: 'build'; kind: BuildingKind; origin: { x: number; y: number }; last: string; placed: number; warned: boolean }
   | { type: 'seed'; crop: CropKind; count: number; warned: boolean }
   /** `first` is what the finger went down on: its roof or its marker can show over other ground. */
@@ -2141,7 +2142,13 @@ class Game {
       stroke.begun = true;
       this.act(stroke, stroke.start);
     }
-    this.act(stroke, p);
+    if (stroke.type === 'build') {
+      this.act(stroke, p);
+      return;
+    }
+    // However quick the finger is, it leaves out no field on its way.
+    onTheWay(stroke.was ?? stroke.start, p, 0.8, (gx, gy) => this.act(stroke, { ...p, gx, gy }));
+    stroke.was = p;
   }
 
   /** Where the building finger is on the stage, and how long it has been by the edge. */
@@ -2212,6 +2219,8 @@ class Game {
         this.keepInSight(Number(x), Number(y));
       }
     }
+    // One finger over the whole row, as the hand showed it.
+    if (stroke && stroke.type !== 'build' && stroke.count >= STROKE_LEAST && this.guide.learnt()) this.hud.toast('All in one stroke!', 'good');
     this.stroke = null;
     this.overMenu = false;
     this.guide.placing(null);
@@ -2764,6 +2773,7 @@ class Game {
       || this.moment.active
       || this.editor !== null
       || this.check !== null
+      || this.guide.teaching
       || this.controls.moving
       || this.renderer.animating
       || now - this.lastInputAt < 800;
