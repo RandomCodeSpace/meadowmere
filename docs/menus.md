@@ -143,7 +143,7 @@ homes miss. Later it helps with goals and wishes only, and with food while the s
 What the goal costs next (`goalPrice`) stays in the store: the hand gives no wish the wood and stone the goal is saving for,
 but the one the player asked to be shown, and collects what the goal is short of. It never leads into hunger: food for five minutes stays in the store. It says so in at
 most five words. It shows at once to a player who follows it, and after a pause to one who does not. When what it points
-at is out of sight, it points at the goal, which leads there. It stands right at a card, in front of the tabs.
+at is out of sight, it points at the goal, which leads there, from below all its words. It stands right at a card, in front of the tabs.
 `tests/follow.test.ts` plays a player who does only what the hand says, and `tests/hand-to-town.test.ts` follows it as far as the Town.
 `tests/late-hand.test.ts` and, by taps on the screen, `tests/e2e/late-hand.spec.ts` follow it in two late cities: between two things done it never points at the same thing twice.
 A new goal that is not about one building needs its case in `guideStep`, and in `goalPrice` when it costs something.

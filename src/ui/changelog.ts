@@ -14,6 +14,13 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-23l',
+    date: '23 December',
+    items: [
+      'The pointing hand no longer covers the words of a long goal.',
+    ],
+  },
+  {
     id: '2026-12-23k',
     date: '23 December',
     items: [
