@@ -78,7 +78,8 @@ export function orderGain(orders: readonly (readonly [number, readonly [number, 
 /** Has a villager of this home wish for something that is no goods: a place to sit, a path, a fish. Returns the wish's id. */
 export function askFor(state: GameState, kind: RequestKind, home: Building, slot = 0, need = 1): number {
   const id = state.nextOrderId++;
-  const citizen = state.citizens.find((c) => c.home === home.id)?.id ?? 0;
+  // Nobody has two wishes: a save would leave the second one out.
+  const citizen = state.citizens.find((c) => c.home === home.id && !state.requests.slots.some((s) => s.request?.citizen === c.id))?.id ?? 0;
   const r: Request = state.requests.slots[slot]!.request = { id, kind, citizen, home: home.id, need, from: 0, target: 0, what: null, tech: null, until: state.time + REQUEST_STAY, coins: 50, xp: 5 };
   // What grew there before counts for nothing.
   if (REQUESTS[kind].ask.do === 'place') r.from = requestHave(state, r);

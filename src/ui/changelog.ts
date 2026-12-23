@@ -17,6 +17,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-23k',
     date: '23 December',
     items: [
+      'The pointing hand is back, and its words no longer cover other buttons.',
       'The ships by the coast talk to you now. A bubble over a ship shows what it wants, and each kind has its own name. They bring presents, rare fish and more.',
       'While you restore an old place, a ship may bring a crate of goods for it. The Old Lighthouse makes every ship give more, the Stone Circle every festival.',
       'A present is never lost: put it away, and it waits in Build, under Pretty.',

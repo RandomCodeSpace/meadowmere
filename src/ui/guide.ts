@@ -9,6 +9,7 @@
 // while the goal waits) are the pure part, tested in tests/guide.test.ts and,
 // by a player who only follows, in tests/follow.test.ts; `Guide` puts it on screen.
 
+import { icon } from '../icons';
 import {
   BUILDINGS, CROPS, ERAS, GROUP_INFO, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, PLOT_SIZE, REGION_INFO, REQUESTS, REQUEST_NEAR,
   MATERIALS, SEASONS, STORES, TECHS, TECH_ORDER, isKind, type BuildingDef, type BuildingKind, type CropKind, type Material, type NeedKind, type Region, type Stored, type TechKind,
@@ -1226,6 +1227,10 @@ const FOLLOW_REACH = 60;
 /** How long what the hand points at may be out of sight before it points at the way there. */
 const LOST_MS = 1200;
 /** The hand's size on the stage (34 px type) and how far it bobs (styles.css, #guide .hand and guide-down). */
+/** True for a button that says itself what it does ("Give", "Raise"): with a word of its own. A price or a time ("48.0k", "2m") is none. */
+export const saysItself = (text: string): boolean => /\p{L}{3,}/u.test(text);
+/** Their words are a name, not what a tap does: the goal, and a skill to study. */
+const NAMES = '#quest, .study';
 const HAND_H = 34;
 const HAND_W = 47;
 const HAND_BOB = 8;
@@ -1312,6 +1317,8 @@ export class Guide {
   private screen = { x: 0, y: 0 };
   /** Measured once per step, so the label can be kept on screen without layout reads per frame. */
   private tipWidth = 0;
+  /** The button says itself what it does: only the ring and the hand. */
+  private mute = false;
   private tipHeight = 0;
   /** Where the label goes when above (or below) the hand it would lie on the numbers or the goal: beside the hand. */
   private tipAt: '' | 'right' | 'left' = '';
@@ -1323,7 +1330,7 @@ export class Guide {
     this.root.id = 'guide';
     this.root.hidden = true;
     this.root.setAttribute('aria-hidden', 'true');
-    this.root.innerHTML = '<i class="ring"></i><span class="hand"></span>';
+    this.root.innerHTML = `<i class="ring"></i><span class="hand">${icon('glove')}</span>`;
     this.tip.className = 'tip';
     this.root.append(this.tip);
     this.placeTip.id = 'place-tip';
@@ -1512,7 +1519,8 @@ export class Guide {
       if (!target && (step.kind === 'tile' || step.kind === 'place' || step.kind === 'plot' || step.kind === 'wagon' || step.kind === 'fish' || step.kind === 'landmark')) target = this.wayTo(step.kind === 'place', chromeChanged);
       this.byGoal = !!target && target === this.questEl;
       const words = target?.classList.contains('close') ? 'Tap to close' : target && target === this.questEl ? 'Show me' : step.text;
-      if (setText(this.tip, words)) this.tipWidth = 0;
+      this.mute = !!target && !target.matches(NAMES) && saysItself(target.textContent ?? '');
+      if (setText(this.tip, this.mute ? '' : words)) this.tipWidth = 0;
       // The player is reading about the picked building, over the group pictures.
       if (target && step.kind === 'tab' && this.paletteEl?.querySelector('.note[aria-expanded="true"]')) target = null;
       if (target) {
@@ -1549,7 +1557,7 @@ export class Guide {
       this.visible = show;
       this.root.hidden = !show;
     }
-    if (show && this.tipWidth === 0) {
+    if (show && this.tipWidth === 0 && !this.mute) {
       this.tipWidth = this.tip.offsetWidth;
       this.tipHeight = this.tip.offsetHeight;
       this.shownX = NaN;
@@ -1561,7 +1569,7 @@ export class Guide {
 
   /** Where the hand's words stand over the village, or null while it rests. */
   get words(): { left: number; top: number; right: number; bottom: number } | null {
-    return this.visible ? this.tipBox : null;
+    return this.visible && !this.mute ? this.tipBox : null;
   }
 
   private touch = { id: 0, at: 0, x: 0, y: 0, h: 0 };
@@ -1674,18 +1682,7 @@ export class Guide {
     this.tipGap = 40;
     this.ringW = Math.round(r.width + 8);
     this.ringH = Math.round(r.height + 8);
-    const cx = r.left + r.width / 2;
     const cy = r.top + r.height / 2;
-    // The button that matters in a strip is often the last one: point from its right when nothing is there.
-    const next = target.nextElementSibling;
-    const lastInRow = !next || next.getBoundingClientRect().width === 0 || stage.rect(next.getBoundingClientRect()).top >= r.bottom;
-    if (target.closest('#panel') && lastInRow) {
-      this.reach = Math.round(r.width / 2 + 10);
-      if (cx + this.reach + 44 + this.tipWidth < stage.width - 8) {
-        this.side = 'side';
-        return;
-      }
-    }
     const group = target.closest('#palette, #toolbar, #places, #panel, #top, #progress') ?? target;
     const g = group === target ? r : (group.matches('.strip') && stripBox(group)) || stage.rect(group.getBoundingClientRect());
     if (g.top + g.height / 2 < stage.height / 2) {
@@ -1699,8 +1696,20 @@ export class Guide {
         const card = Math.round(r.height / 2 + 4);
         this.tipGap = Math.max(40, this.reach - card);
         this.reach = card;
-      } else this.fitBelowTop(r, g);
+      } else if (this.mute && group.matches('.strip') && this.handFits(group, r)) this.reach = Math.round(r.height / 2 + 4);
+      else this.fitBelowTop(r, g);
     }
+  }
+
+  /** Without words the hand stands right at a button of a strip, unless a button or a line over the strip is there. */
+  private handFits(strip: Element, r: StageRect): boolean {
+    const cx = r.left + r.width / 2;
+    const [left, right, bottom] = [cx - HAND_W * 0.4, cx + HAND_W * 0.6, r.top - 4];
+    for (const el of strip.querySelectorAll('.over > *')) {
+      const o = stage.rect(el.getBoundingClientRect());
+      if (o.width && left < o.right && right > o.left && bottom - HAND_H - HAND_BOB < o.bottom && bottom > o.top) return false;
+    }
+    return true;
   }
 
   /**
