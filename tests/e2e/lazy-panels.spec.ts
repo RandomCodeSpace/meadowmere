@@ -85,6 +85,13 @@ async function startPanelsSite(): Promise<PanelsSite> {
       });
       next.set(`/${newJs}`, { status: 200, type: 'text/javascript', body: oldJsText.replaceAll(oldPanelsBase, newPanelsBase) });
       next.set(`/${newPanels}`, { status: 200, type: 'text/javascript', body: oldPanelsText.replaceAll(oldJsBase, newJsBase) });
+      // Every other chunk that belongs to the entry bundle (the cloud's, the sound's) names the new one too, as in a real build,
+      // where one changed word gives all of them new names. Else it would start the old game a second time in the same page.
+      for (const chunk of new Set(sw.match(/assets\/[a-z]+-[A-Za-z0-9_-]+\.js/g))) {
+        if (chunk === oldJs || chunk === oldPanels) continue;
+        const text = await (await fetch(new URL(chunk, url))).text();
+        if (text.includes(oldJsBase)) next.set(`/${chunk}`, { status: 200, type: 'text/javascript', body: text.replaceAll(oldJsBase, newJsBase) });
+      }
       overrides = next;
       return `/${oldPanels}`;
     },
