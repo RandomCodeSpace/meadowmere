@@ -210,7 +210,8 @@ test('when a deploy removes old panels-<hash>.js, a SW-cached page still opens p
       // Tapping New version reloads into v2 with the cottage preserved and Settings working.
       await page.unroute('**/assets/panels-*.js');
       await offer.tap();
-      await expect.poll(() => page.evaluate(() => document.querySelector('meta[name="e2e-release"]')?.getAttribute('content') ?? 'v1'), { timeout: 15_000 }).toBe('v2');
+      // A locator waits through the reload, where a question to the page itself would be cut off by it.
+      await expect(page.locator('meta[name="e2e-release"][content="v2"]')).toHaveCount(1, { timeout: 20_000 });
       await waitForGame(page);
       expect(ofKind(await snapshot(page), 'cottage').length).toBe(1);
       await page.locator('#btn-settings').tap();
@@ -262,4 +263,50 @@ test('offline 5 seconds after a first visit, Build, a building, the map and Sett
 
   expect(errors).toEqual([]);
   await context.setOffline(false);
+});
+
+test('the service worker caches audio and panels in its first batch, and a failed audio load retries quietly on a later tap', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  const pageErrors: string[] = [];
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+
+  // Verify sw.js puts both audio-*.js and panels-*.js in its first install batch (BATCH = 6).
+  const swText = await (await context.request.get(`${baseURL}sw.js`)).text();
+  const coreMatch = /const CORE_ASSETS = (\[.*?\]);/.exec(swText);
+  const batchMatch = /const BATCH = (\d+);/.exec(swText);
+  expect(coreMatch, 'CORE_ASSETS in sw.js').not.toBeNull();
+  const batchSize = batchMatch ? Number(batchMatch[1]) : 6;
+  const firstBatch = (JSON.parse(coreMatch![1]!) as string[]).slice(0, batchSize);
+  expect(firstBatch.some((u) => /^\.\/assets\/audio-/.test(u)), `audio chunk in first batch: ${firstBatch.join(', ')}`).toBe(true);
+  expect(firstBatch.some((u) => /^\.\/assets\/panels-/.test(u)), `panels chunk in first batch: ${firstBatch.join(', ')}`).toBe(true);
+
+  // Fail the first attempt to load audio-*.js (as if offline before the chunk is cached).
+  let failedAttempts = 0;
+  await page.route('**/assets/audio-*.js', (route) => {
+    failedAttempts++;
+    return route.abort('failed');
+  });
+
+  await page.goto(baseURL!, { waitUntil: 'domcontentloaded' });
+  await waitForGame(page);
+
+  await page.locator('#toolbar [data-tool="build"]').tap();
+  await expect(page.locator('#palette')).toBeVisible();
+  await expect.poll(() => failedAttempts).toBeGreaterThan(0);
+  // Wait a beat to ensure no unhandled rejection fires after the failed import.
+  await page.waitForTimeout(300);
+  expect(pageErrors).toEqual([]);
+  await page.locator('#palette .close').tap();
+  await expect(page.locator('#palette')).toBeHidden();
+
+  // Once the audio chunk is reachable again, the next tap retries and loads it cleanly.
+  await page.unroute('**/assets/audio-*.js');
+  const loaded = page.waitForResponse((res) => /\/assets\/audio-.*\.js$/.test(res.url()) && res.status() === 200);
+  await page.locator('#toolbar [data-tool="build"]').tap();
+  await expect(page.locator('#palette')).toBeVisible();
+  await (await loaded).finished();
+  await page.waitForTimeout(200);
+  expect(pageErrors).toEqual([]);
+  await context.close();
 });
