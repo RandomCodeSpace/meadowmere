@@ -233,6 +233,8 @@ function lazyAudio(): GameAudio {
   };
 }
 
+const CLOSED_MAP = { isOpen: false } as const;
+
 class Game {
   state: GameState;
   private tool: Tool = { type: 'none' };
@@ -256,8 +258,9 @@ class Game {
     fromX: number; fromZ: number; toX: number; toZ: number; t: number; cover?: number;
     zoom?: { from: number; to: number }; seconds?: number; end?: () => void;
   } | null = null;
-  private map: VillageMap | null = null;
-  private get mapOpen(): boolean { return this.map?.isOpen ?? false; }
+  private mapView: VillageMap | null = null;
+  get map(): { readonly isOpen: boolean } { return this.mapView ?? CLOSED_MAP; }
+  private get mapOpen(): boolean { return this.mapView?.isOpen ?? false; }
   /** The village is being rearranged: time stands still, and fingers and the picture belong to the editor's draft. */
   private editor: Editor | null = null;
   private strip: EditStrip | null = null;
@@ -444,7 +447,7 @@ class Game {
       strokeEnd: (p, cancelled) => (this.editor ? this.editor.strokeEnd(p, cancelled) : this.strokeEnd(p, cancelled)),
       tap: (p) => {
         if (renderer.world) {
-          if (this.map?.isOpen) this.map.tap(p.gx, p.gy);
+          if (this.mapView?.isOpen) this.mapView.tap(p.gx, p.gy);
         } else if (this.editor) this.editor.tap(p);
         else this.tap(p);
       },
@@ -592,7 +595,7 @@ class Game {
     this.syncViewport();
     // The canvas's own (untransformed) size: the landscape size even while the stage is turned.
     this.renderer.resize(this.canvas.clientWidth, this.canvas.clientHeight);
-    if (this.map?.isOpen && !this.glide) {
+    if (this.mapView?.isOpen && !this.glide) {
       this.renderer.worldView(this.renderer.view);
       this.renderer.applyView();
     }
@@ -1108,10 +1111,10 @@ class Game {
   private before = { x: 0, z: 0, span: ZOOM_USUAL };
 
   private ensureMap(p: Panels): VillageMap {
-    if (!this.map) {
-      this.map = new p.VillageMap(document.getElementById('ui')!, {
+    if (!this.mapView) {
+      this.mapView = new p.VillageMap(document.getElementById('ui')!, {
         go: (place, kind) => {
-          this.map?.close();
+          this.mapView?.close();
           if (kind === 'hall') this.goHome();
           else this.goTo(kind === 'stuck' ? { ...place, building: undefined } : place);
           if (kind === 'stuck') this.hud.showStuck();
@@ -1132,7 +1135,7 @@ class Game {
         },
       });
     }
-    return this.map;
+    return this.mapView;
   }
 
   /** The map button: the camera flies up until the whole world shows, and the pins come out (see src/ui/map.ts). */
@@ -1161,8 +1164,8 @@ class Game {
 
   /** Puts the map away, back to where the camera was. Does nothing while it is not open. */
   private flyBack(): void {
-    if (!this.map?.isOpen) return;
-    this.map.close();
+    if (!this.mapView?.isOpen) return;
+    this.mapView.close();
     this.fly(this.before.x, this.before.z, this.before.span);
   }
 
@@ -1488,8 +1491,10 @@ class Game {
 
   /** Flies over the village by itself and measures how fast it is drawn. `pace`: shorter parts, for automated checks. */
   startCheck(pace = 1): void {
+    const r = this.renderer;
+    if (this.check || this.editor || this.mapOpen || r.eraAnimating || this.pendingEra !== null || this.moment.active) return;
+    Object.assign(this.checkFrom, r.view);
     const run = (p: Panels): void => {
-      const r = this.renderer;
       if (this.check || this.editor || this.mapOpen || r.eraAnimating || this.pendingEra !== null || this.moment.active) return;
       this.checkMod = p;
       this.hud.closeSheet();
@@ -2655,7 +2660,7 @@ class Game {
   private beginEraTransition(fromEra: number, toEra: number): void {
     // Seen from where the player was, not from up over the whole world.
     if (this.renderer.world) {
-      this.map?.close();
+      this.mapView?.close();
       this.glide = null;
       this.renderer.world = false;
       Object.assign(this.renderer.view, this.before);
@@ -2844,7 +2849,7 @@ class Game {
         else this.checkLine?.update(this.check.left);
       }
       if (this.hud.sheetKind) this.flyBack();
-      this.map?.update(this.state);
+      this.mapView?.update(this.state);
     }
     this.guide.frame();
     this.renderer.words.hand = this.guide.words;
