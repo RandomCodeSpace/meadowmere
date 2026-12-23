@@ -7,7 +7,7 @@ import { workError, workStep } from './greatworks';
 import { FINISHED, landmarkError, landmarkStep, nextLandmark, restored } from './landmarks';
 import { hands } from './research';
 import { payableWithin } from './resources';
-import { addXp, buildingIndex, filledCanalCount, improvementCost, landPrice, onWildLand, plotRect, plotsBought, plotsOwned, isStar, refreshBonuses, regionAt, type GameState } from './state';
+import { addXp, buildingIndex, defNow, filledCanalCount, improvementCost, landPrice, onWildLand, plotRect, plotsBought, plotsOwned, isStar, refreshBonuses, regionAt, type GameState } from './state';
 import { fishKindsCaught } from './water';
 import { dayCount } from './weather';
 import { withA } from './words';
@@ -25,6 +25,8 @@ export interface Quest {
   improve?: BuildingKind;
   /** For a goal of reaching an era: which (see `eraGoal`). */
   era?: number;
+  /** For a step on the way to an era, the coins saved for its hall: which era. */
+  saves?: number;
   /** For a goal of bringing a group of buildings up to date before the hall is raised: which. */
   group?: Group;
   /** The technology a goal asks the player to use, learned at the school. */
@@ -82,13 +84,6 @@ export function regionsOwned(state: GameState): Set<Exclude<Region, 'valley'>> {
   return out;
 }
 
-/** Fields with a crop in them, ripe or not. */
-function growing(state: GameState): number {
-  let n = 0;
-  for (const b of buildingIndex(state).producers) if (b.crop) n++;
-  return n;
-}
-
 /** Fields given a crop to keep, sown again by the seed drill. */
 function assigned(state: GameState): number {
   let n = 0;
@@ -108,6 +103,20 @@ function schoolFarOff(state: GameState): boolean {
   const school = buildingIndex(state).schools[0];
   if (!school || school.improvement) return false;
   return !payableWithin(state, improvementCost(state, school.kind), GOAL_WAIT_MINUTES);
+}
+
+/** True while saving for a building of `kind` would take longer than `GOAL_WAIT_MINUTES`. */
+function farOff(state: GameState, kind: BuildingKind): boolean {
+  const { cost, wood = 0, stone = 0 } = defNow(state, kind);
+  return !payableWithin(state, { coins: cost, wood, stone }, GOAL_WAIT_MINUTES);
+}
+
+/** The same for the next plot of land. */
+const landFarOff = (state: GameState): boolean => !payableWithin(state, { coins: landPrice(state), wood: 0, stone: 0 }, GOAL_WAIT_MINUTES);
+
+/** So many plots of land, one after another: the goals after it come up while the coins for the next are far off. */
+function landGoal(plots: number, reward: number): Quest {
+  return { id: `land${plots}`, text: `Own ${plots} plots of land`, reward, waits: landFarOff, steps: true, progress: (s) => [Math.min(plotsOwned(s), plots), plots] };
 }
 
 /** True while the school is finding out a key technology the next hall asks for. */
@@ -155,6 +164,14 @@ function eraGoal(id: string, era: number, reward: number): Quest {
   return {
     id, reward, era, text: `Become ${withA(def.name)}: raise the ${BUILDINGS[def.hall].name}`,
     progress: (s) => [Math.min(s.era, era), era],
+  };
+}
+
+/** A step on the way to the hall of `era`: so many of its coins are there. */
+function saveGoal(era: number, coins: number, reward: number): Quest {
+  return {
+    id: `save_${coins}`, reward, saves: era, text: `Save ${coins.toLocaleString('en-US')} coins for the new hall`,
+    progress: (s) => [s.era >= era ? coins : Math.min(Math.floor(s.coins), coins), coins],
   };
 }
 
@@ -215,7 +232,8 @@ export const QUESTS: Quest[] = [
   { id: 'pop8', text: 'Grow to 8 villagers', reward: 80, progress: (s) => [Math.min(s.population, 8), 8] },
   { id: 'market', building: 'market', text: 'Open a market', reward: 80, progress: (s) => [count(s, 'market'), 1] },
   { id: 'coop', building: 'coop', text: 'Build a chicken coop', reward: 60, progress: (s) => [count(s, 'coop'), 1] },
-  { id: 'fields4', text: 'Have 4 fields growing', reward: 60, progress: (s) => [Math.min(growing(s), 4), 4] },
+  // It asked for four that grow at the same time once: with quick wheat and few taps they never did.
+  { id: 'fields4', building: 'field', text: 'Have 4 fields', reward: 60, progress: (s) => [Math.min(owned(s, 'field'), 4), 4] },
   // Life on the water, introduced a little at a time. Early, because from then on there is always a fish to look out for;
   // but not before the market and the coop, whose coins it would take.
   { id: 'fish1', text: 'Catch a fish from a jetty', reward: 120, progress: (s) => [Math.min(s.waterside.caught, 1), 1] },
@@ -224,7 +242,7 @@ export const QUESTS: Quest[] = [
   { id: 'harvest_season', text: `Harvest ${CROPS.potato.name.toLowerCase()}`, reward: 120, progress: (s) => [Math.min(s.stats.potatoes, 1), 1] },
   // One coop takes a while for it: it comes up when most of it is done.
   { id: 'collect5', text: 'Collect from your animals 5 times', reward: 150, waits: (s) => s.stats.collected < 4, progress: (s) => [Math.min(s.stats.collected, 5), 5] },
-  { id: 'land1', text: 'Buy a plot of wild land', reward: 150, waits: (s) => !payableWithin(s, { coins: landPrice(s), wood: 0, stone: 0 }, GOAL_WAIT_MINUTES), progress: (s) => [Math.min(plotsBought(s), 1), 1] },
+  { id: 'land1', text: 'Buy a plot of wild land', reward: 150, waits: landFarOff, progress: (s) => [Math.min(plotsBought(s), 1), 1] },
   {
     id: 'happy80', text: 'Reach 80% happiness with 16 villagers', reward: 200,
     progress: (s) => [s.population >= 16 ? Math.min(Math.round(s.happiness), 80) : 0, 80],
@@ -240,11 +258,13 @@ export const QUESTS: Quest[] = [
   byAndBy('orders15', 'Grant 15 wishes', 50, 15, (s) => s.stats.filled),
   byAndBy('harvest100', 'Harvest 100 crops', 100, 100, (s) => s.stats.harvested),
   byAndBy('collect30', 'Collect from your animals 30 times', 75, 30, (s) => s.stats.collected),
-  byAndBy('orders25', 'Grant 25 wishes', 75, 25, (s) => s.stats.filled),
-  byAndBy('collect40', 'Collect from your animals 40 times', 75, 40, (s) => s.stats.collected),
-  byAndBy('collect60', 'Collect from your animals 60 times', 75, 60, (s) => s.stats.collected),
+  byAndBy('orders25', 'Grant 25 wishes', 25, 25, (s) => s.stats.filled),
+  byAndBy('collect40', 'Collect from your animals 40 times', 50, 40, (s) => s.stats.collected),
+  byAndBy('collect60', 'Collect from your animals 60 times', 25, 60, (s) => s.stats.collected),
   ...readyGoals(0),
-  eraGoal('village', 1, 400),
+  // Its coins take a player who is slow half an hour: steps on the way, for a part of its reward.
+  ...[350, 700, 1050, 1400].map((coins) => saveGoal(1, coins, 25)),
+  eraGoal('village', 1, 300),
   // And now? One thing after another that a new village can do at once, cheap and dear in turn. The lodge early: a young village is short of wood.
   { id: 'home2', improve: 'cottage', text: 'Improve a cottage', reward: 250, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
   landmarkGoal(1, 300),
@@ -253,22 +273,25 @@ export const QUESTS: Quest[] = [
   { id: 'canal', building: 'canal', text: 'Start a canal beside water', reward: 160, progress: (s) => [Math.min(filledCanalCount(s), 1), 1] },
   { id: 'pop32', text: 'Grow to 32 villagers', reward: 150, progress: (s) => [Math.min(s.population, 32), 32] },
   // First thing in a village, as soon as it is nearly paid for: its skills take a while to find out, and later goals ask for one of them.
-  { id: 'school', improve: 'school', text: 'Improve the school', reward: 400, waits: schoolFarOff, progress: (s) => [improved(s, 'school'), 1] },
-  { id: 'windmill', building: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
+  { id: 'school', improve: 'school', text: 'Improve the school', reward: 350, waits: schoolFarOff, progress: (s) => [improved(s, 'school'), 1] },
+  { id: 'windmill', building: 'windmill', text: 'Build a windmill', reward: 250, waits: (s) => farOff(s, 'windmill'), progress: (s) => [count(s, 'windmill'), 1] },
   { id: 'sawmill', building: 'sawmill', text: 'Build a sawmill', reward: 200, progress: (s) => [count(s, 'sawmill'), 1] },
-  { id: 'workshop', building: 'workshop', text: 'Build a workshop', reward: 200, progress: (s) => [count(s, 'workshop'), 1] },
+  { id: 'workshop', building: 'workshop', text: 'Build a workshop', reward: 175, progress: (s) => [count(s, 'workshop'), 1] },
   { id: 'duckhouse', building: 'duck_house', text: 'Build a duck house by the water', reward: 200, progress: (s) => [count(s, 'duck_house'), 1] },
   // What the school teaches, put to use: a field that sows itself, then pens that are collected without a tap.
-  { id: 'assign', tech: 'seed_drill', text: 'Assign a crop to a field', reward: 300, progress: (s) => [Math.min(assigned(s), 1), 1] },
+  { id: 'assign', tech: 'seed_drill', text: 'Assign a crop to a field', reward: 300, steps: true, waits: (s) => !!s.research, progress: (s) => [Math.min(assigned(s), 1), 1] },
   // The seasons, once the player has seen one turn into the next: each crop thrives in its own (see CROP_SEASONS).
   { id: 'harvest_season10', text: 'Harvest 10 crops grown in their season', reward: 400, waits: (s) => dayCount(s) < SEASON_DAYS, progress: (s) => [Math.min(s.stats.seasonal, 10), 10] },
-  { id: 'land8', text: 'Own 8 plots of land', reward: 500, progress: (s) => [Math.min(plotsOwned(s), 8), 8] },
+  landGoal(6, 150),
+  landGoal(7, 150),
+  landGoal(8, 200),
   { id: 'bakery', building: 'bakery', text: 'Build a bakery', reward: 250, progress: (s) => [count(s, 'bakery'), 1] },
   { id: 'tavern', building: 'tavern', text: 'Open a tavern', reward: 400, progress: (s) => [count(s, 'tavern'), 1] },
-  { id: 'fishbook4', text: 'Catch 4 kinds of fish for the fish book', reward: 400, progress: (s) => [Math.min(fishKindsCaught(s), 4), 4] },
+  { id: 'fishbook4', text: 'Catch 4 kinds of fish for the fish book', reward: 400, waits: (s) => fishKindsCaught(s) < 3, progress: (s) => [Math.min(fishKindsCaught(s), 4), 4] },
   { id: 'lanterns', text: 'Watch the villagers float lanterns', reward: 350, progress: (s) => [Math.min(s.waterside.lanternNights, 1), 1] },
   {
-    id: 'happy90', text: 'Reach 90% happiness with 40 villagers', reward: 1000,
+    // Not before most of them live here: until then it only stands in the way.
+    id: 'happy90', text: 'Reach 90% happiness with 40 villagers', reward: 1000, waits: (s) => s.population < 38,
     progress: (s) => [s.population >= 40 ? Math.min(Math.round(s.happiness), 90) : 0, 90],
   },
   // The outer regions, one after another, in the order they unlock.
@@ -320,9 +343,12 @@ export const QUESTS: Quest[] = [
   ...STARS.map(starGoal),
 ];
 
+/** The era whose hall a goal is about: raising it, or saving for it. */
+export const hallOf = (quest: Quest | undefined): number | undefined => quest?.era ?? quest?.saves;
+
 /** True while the goal being worked on is reaching the next era. */
 export function isEraGoal(state: GameState): boolean {
-  return QUESTS[goalIndex(state)]?.era !== undefined;
+  return hallOf(QUESTS[goalIndex(state)]) !== undefined;
 }
 
 /** What a save stores for the goal the player is working on. */
@@ -426,7 +452,7 @@ function done(state: GameState, quest: Quest): boolean {
  * while its workers are busy; the key skills, while the school teaches one). A goal of using a technology is never brought
  * forward past the school's, which it builds on; a second landmark never past the first.
  * One that `stays` keeps its place until it is done.
- * One that is done never waits: it comes up to be paid. When all of them wait, it is the first that does.
+ * One that is done never waits: it comes up to be paid. When all of them wait, it is the first that does, a landmark last.
  */
 export function goalIndex(state: GameState): number {
   const up = QUESTS[state.goalUp];
@@ -439,7 +465,7 @@ export function goalIndex(state: GameState): number {
     if (other && q.tech) break;
     if (state.goalsPaid.includes(q.id) || ((q.quiet || (landmark && q.landmark)) && !done(state, q))) continue;
     if (!q.waits || (state.goalUp === i && !q.steps) || !q.waits(state) || done(state, q)) return i;
-    if (first < 0) first = i;
+    if (first < 0 || QUESTS[first]!.landmark) first = i;
     if (q.landmark) landmark = true;
     else other = true;
   }
@@ -520,5 +546,8 @@ export function goalsPaidOnLoad(quest: number, ahead: readonly string[] | undefi
   const paid = QUESTS.slice(0, quest).map((q) => q.id);
   const more = ahead ?? (typeof saved === 'string' && AFTER_OLD_BOATHOUSE.includes(saved) ? ['boathouse'] : []);
   for (const id of more) if (!paid.includes(id)) paid.push(id);
+  // Who had the coins of an age before there were steps on the way to its hall had those of the steps with them.
+  const ages = new Set(QUESTS.filter((q) => q.era !== undefined && paid.includes(q.id)).map((q) => q.era));
+  for (const q of QUESTS) if (ages.has(q.saves) && q.saves !== undefined && !paid.includes(q.id)) paid.push(q.id);
   return paid;
 }

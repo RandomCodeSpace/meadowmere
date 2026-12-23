@@ -5,7 +5,7 @@
 import { emblem, icon, type IconName } from '../icons';
 import { MAX_LEVEL, SEASONS, WEATHER } from '../sim/defs';
 import { populationCap } from '../sim/eras';
-import { currentQuest, goalIndex } from '../sim/quests';
+import { QUESTS, currentQuest, goalIndex, hallOf } from '../sim/quests';
 import { toGive } from '../sim/requests';
 import { xpForLevel, type GameState } from '../sim/state';
 import { canFill, caravanHere } from '../sim/trade';
@@ -211,7 +211,9 @@ export class TopBar {
 
   private goal(state: GameState): void {
     const st = state.stats;
-    const key = `${state.rev}|${goalIndex(state)}|${state.population}|${Math.round(state.happiness)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.traded}|${st.caravans}|${state.techRev}|${state.level}`;
+    // Coins count for a goal of saving them.
+    const at = goalIndex(state);
+    const key = `${state.rev}|${at}|${QUESTS[at]?.saves === undefined ? '' : Math.floor(state.coins)}|${state.population}|${Math.round(state.happiness)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.traded}|${st.caravans}|${state.techRev}|${state.level}`;
     if (state === this.questState && key === this.questKey) return;
     this.questState = state;
     this.questKey = key;
@@ -219,7 +221,8 @@ export class TopBar {
     if (this.quest.hidden !== !goal) this.quest.hidden = !goal;
     if (!goal) return;
     const count = `${goal.current}/${goal.target}`;
-    setHtml(this.quest, `${goal.quest.era === undefined ? icon('goal') : emblem(goal.quest.era + 1)}<b class="count">${count}</b><span class="what">${goal.quest.text}</span>`);
+    const hall = hallOf(goal.quest);
+    setHtml(this.quest, `${hall === undefined ? icon('goal') : emblem(hall + 1)}<b class="count">${count}</b><span class="what">${goal.quest.text}</span>`);
     setAttr(this.quest, 'aria-label', `Goal: ${goal.quest.text}, ${count}. Reward ${goal.quest.reward} coins${goal.quest.wood ? ` and ${goal.quest.wood} wood` : ''}`);
   }
 

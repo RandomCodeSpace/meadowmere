@@ -1206,14 +1206,14 @@ describe('goals', () => {
     expect(state.events.some((e) => e.type === 'quest')).toBe(true);
   });
 
-  it('counts only planted fields as growing', () => {
+  it('counts the fields that stand, sown or not', () => {
     const state = newGame(SEED);
     state.coins = 5000;
-    state.quest = QUESTS.findIndex((q) => q.text === 'Have 4 fields growing');
-    const fields = [[4, 4], [6, 4], [4, 6], [6, 6]].map(([dx, dy]) => placeBuilding(state, 'field', ...spot(dx!, dy!))!);
-    expect(QUESTS[state.quest]!.progress(state)).toEqual([0, 4]);
-    for (const field of fields) plantCrop(state, field.id, 'wheat');
-    expect(QUESTS[state.quest]!.progress(state)).toEqual([4, 4]);
+    const goal = QUESTS.find((q) => q.id === 'fields4')!;
+    for (const [i, [dx, dy]] of [[4, 4], [6, 4], [4, 6], [6, 6]].entries()) {
+      placeBuilding(state, 'field', ...spot(dx!, dy!));
+      expect(goal.progress(state)).toEqual([i + 1, 4]);
+    }
   });
 
   it('remembers the current goal by name, so goals added later do not shift it', () => {

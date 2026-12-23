@@ -33,6 +33,7 @@ import { assignCrop, switchHands } from './sim/hands';
 import { buildTime, bestSchool, improveTime, reasonText, researchError, startResearch, stopResearch } from './sim/research';
 import {
   isClearableNature, isDecorOrPath, villagerInfo,
+  villagerName,
 } from './sim/inspect';
 import { SAVE_KEY, openVillage, type Opening } from './keep';
 import type { About, PartName, PhoneCheck } from './phone-check';
@@ -2532,6 +2533,18 @@ class Game {
           this.hud.toast(`🎯 Done: ${event.text}${event.reward ? `  +${event.reward} 🪙` : ''}${event.wood ? ` +${event.wood} 🪵` : ''}`, 'good');
           this.audio.play('quest');
           break;
+        case 'thanks': {
+          const home = this.state.byId.get(this.state.citizens.find((c) => c.id === event.citizen)?.home ?? 0);
+          if (home) {
+            const c = centreOf(home);
+            this.float(c.x, c.y, 2, `+${event.coins} 🪙`);
+            this.renderer.heartBurst(c.x, c.y, 1.4, 3);
+          }
+          this.renderer.wave(event.citizen, 5);
+          this.hud.toast(`😊 ${villagerName(event.citizen, this.state.seed)}: thank you for ${event.what}.  +${event.coins} 🪙`, 'good');
+          this.audio.play('quest');
+          break;
+        }
         case 'landmark': {
           const { name, gift } = LANDMARKS[event.kind];
           this.hud.toast(`${name} ${STEP_WORDS[event.step - 1]!}${event.step === FINISHED ? `: ${gift.short}` : ''}`, 'good');

@@ -1,7 +1,7 @@
 // Turning the game state into a small JSON object, a hand-carried backup code, and back.
 
 import {
-  AGES, BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, LEVEL_OF, REQUESTS, REQUEST_GIFTS, REQUEST_GLAD_MAX, REQUEST_SLOTS, REQUEST_STAY, SHIPS, SHIP_FIRST, SHIP_MAX_GAP, SHIP_STAY, MAP_H, MAP_W,
+  AGES, BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, FIELD_REST_MOST, THANKS_LAST_ERA, ERAS, FISH, LEVEL_OF, REQUESTS, REQUEST_GIFTS, REQUEST_GLAD_MAX, REQUEST_SLOTS, REQUEST_STAY, SHIPS, SHIP_FIRST, SHIP_MAX_GAP, SHIP_STAY, MAP_H, MAP_W,
   MAX_LEVEL, MAX_SPEED, MERCHANT_DEALS, OLD_AGES, OLD_CART_COST, OLD_CROPS, OLD_GOALS, OLD_GOODS, OLD_HIVE_COINS, OLD_LEVELS, OLD_PLANK_WOOD, STORES,
   VALUE, FESTIVALS, FESTIVAL_POINTS, FESTIVAL_SECONDS, type RequestKind, type ShipKind, type FishKind, type FestivalKind,
   WATER_VERSION, type BuildingKind, type CropKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X,
@@ -10,6 +10,7 @@ import {
 import type { Job } from './goods';
 import { FINISHED, OLD_LANDMARKS, nextStep, type LandmarkSteps } from './landmarks';
 import { spawnCitizen } from './citizens';
+import { thanksFrom } from './thanks';
 import { eraForPopulation, eraOfHall } from './eras';
 import { keyTechs } from './research';
 import { QUESTS, backToSchoolGoal, goalsPaidOnLoad, isKnownQuestId, paidAhead, questFromSave, questId, questInEra } from './quests';
@@ -157,6 +158,10 @@ export interface SaveData {
   gp?: string[];
   /** The player knows that one stroke of the finger takes several fields (see `GameState.strokeKnown`). Missing until then. */
   sk?: 1;
+  /** How long fields stand ripe or empty, in seconds (see `GameState.fieldRest`). Missing when they hardly do. */
+  cw?: number;
+  /** When the player last had a goal paid, a level or a thank-you (see thanks.ts). Missing in older saves: then from now on. */
+  ty?: number;
   /**
    * Water map generator version. Missing in older saves, which keep version 1.
    * Never above 2: a village made by the sea says so in `w` (see src/sim/shore.ts).
@@ -279,6 +284,8 @@ export function serialize(state: GameState, now: number): SaveData {
     q: questId(state),
     gp: paidAhead(state),
     ...(state.strokeKnown ? { sk: 1 as const } : {}),
+    ...(state.era <= THANKS_LAST_ERA ? { ty: Math.round(state.thanks.since) } : {}),
+    ...(state.fieldRest >= 1 ? { cw: Math.round(state.fieldRest) } : {}),
     stats: { ...state.stats },
     wb: state.wildBelow,
     trees: state.regrowth.map((t) => [t.id, TREE_KINDS.indexOf(t.kind), tileIndex(t.x, t.y), t.cutAt]),
@@ -530,6 +537,9 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   state.longDay = d.ld === 1;
   if (d.sk !== undefined && d.sk !== 1) return null;
   state.strokeKnown = d.sk === 1;
+  const rest = optionalNumber(d.cw, 0, 0, FIELD_REST_MOST);
+  if (rest === null) return null;
+  state.fieldRest = rest;
   state.speed = speed;
   state.coins = coinsVal;
   state.food = foodVal;
@@ -725,6 +735,9 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     state.merchant.deal = makeDeal(state);
     state.merchant.dealsLeft = MERCHANT_DEALS;
   }
+  const since = optionalNumber(d.ty, state.time, 0, MAX_SAVE_TIME);
+  if (since === null) return null;
+  thanksFrom(state, since);
   return state;
 }
 

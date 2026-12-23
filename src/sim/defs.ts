@@ -1183,6 +1183,14 @@ export const CROPS: Record<CropKind, CropDef> = {
 /** Seed cards, quickest crop first. */
 export const CROP_ORDER: CropKind[] = ['wheat', 'potato', 'corn', 'pumpkin'];
 
+/** What is suggested to a player whose fields stand ripe or empty for so many seconds before they grow again (see seeds.ts), the longest first. */
+export const PATIENT_CROPS: readonly (readonly [seconds: number, crop: CropKind])[] = [[50, 'corn'], [25, 'potato']];
+/** How much the last field counts in that time, and the most that one counts for. */
+export const FIELD_REST_SHARE = 0.15;
+export const FIELD_REST_MOST = 240;
+/** From this share of a full store on food is plenty: a field may rest then, and it does not count. */
+export const FOOD_PLENTY = 0.5;
+
 /**
  * What has left the game, for the saves that still hold it (see save.ts).
  * Never remove an entry.
@@ -2615,6 +2623,13 @@ export const OLD_PERKS: Readonly<Record<string, { era: number; tech: TechKind }>
 
 /** The goal of a better school comes up once at most this many minutes of what comes in are missing for it. */
 export const GOAL_WAIT_MINUTES = 5;
+/**
+ * A villager says thank you with a few coins when so many minutes of play went by without a goal paid or a level, in the
+ * ages up to this one, and the player has done something for the village in them (see thanks.ts).
+ */
+export const THANKS_MINUTES = 6;
+export const THANKS_COINS = 25;
+export const THANKS_LAST_ERA = 1;
 
 /** What the one school there was before research cost: what a village's costs less today is given back (see save.ts). */
 export const OLD_SCHOOL = { coins: 900, wood: 50 } as const;

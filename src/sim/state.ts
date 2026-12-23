@@ -22,6 +22,8 @@ import { bySea, harbourOpen } from './shore';
 import { atLeast, eraNeedsMet, eraOfHall, regionEra } from './eras';
 import { cheer } from './festivals';
 import { ripenedInSeason } from './seasons';
+import { sownAgain } from './seeds';
+import { emptyThanks, type Thanks } from './thanks';
 import { HARBOUR_Y, NO_SEA, SEA_VERSION, coastRow, coastRows, riverAt, riverLine } from './coast';
 
 export interface Crop {
@@ -39,6 +41,8 @@ export interface Building {
   x: number;
   y: number;
   crop: Crop | null;
+  /** When the crop last taken from this field was ripe, until it is sown again (see seeds.ts). Not saved. */
+  restSince?: number;
   construction?: { kind: BuildingKind; startedAt: number };
   /**
    * Being improved into this kind. Until it is done the building stays what it
@@ -129,6 +133,8 @@ export type GameEvent =
   | { type: 'movein'; building: number }
   | { type: 'leave'; building: number }
   | { type: 'quest'; text: string; reward: number; wood: number }
+  /** A villager thanks the player for `what`, with a few coins (see thanks.ts). */
+  | { type: 'thanks'; citizen: number; what: string; coins: number }
   | { type: 'merchant'; arrived: boolean }
   | { type: 'caravan'; arrived: boolean }
   /** A villager's wish was granted; `gift` is what they put by their home in return, if anything. */
@@ -411,10 +417,16 @@ export interface GameState {
   goalsPaid: string[];
   /** The goal that has come up (see `goalIndex` in quests.ts), or -1. Never saved. */
   goalUp: number;
+  /** When the player last had something from the village, and what they had had and done by then (see thanks.ts). Only the time is saved. */
+  thanks: Thanks;
   /** Fields harvested or sown with a tap for each since the game was opened (see stroke.ts). Not saved. */
   fieldTaps: number;
   /** The player slides a finger over several fields, or has been shown how. */
   strokeKnown: boolean;
+  /** How many seconds fields have stood ripe or empty lately, until the player had sown them again (see seeds.ts). */
+  fieldRest: number;
+  /** Game time when there was last plenty of food in the store. Not saved. */
+  plentyAt: number;
   stats: Stats;
   events: GameEvent[];
   coinFrac: number;
@@ -698,7 +710,7 @@ export function emptyState(seed: number, waterVersion = 1, headlands = waterVers
     requests: emptyRequests(), festivals: emptyFestivals(), ships: emptyShips(), nextOrderId: 1,
     merchant: { nextAt: 0, leavesAt: 0, deal: null, dealsLeft: 0 },
     caravan: { nextAt: 0, leavesAt: 0, order: null },
-    happiness: 50, quest: 0, goalsPaid: [], goalUp: -1, fieldTaps: 0, strokeKnown: false,
+    happiness: 50, quest: 0, goalsPaid: [], goalUp: -1, thanks: emptyThanks(), fieldTaps: 0, strokeKnown: false, fieldRest: 0, plentyAt: 0,
     stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0, seasonal: 0, potatoes: 0 },
     events: [], coinFrac: 0, needsTimer: 0, places: [], wildBelow: 0, sites: [], improveAll: [], regrowth: [],
     // A blank map owns all its land; `newGame` keeps only the middle.
@@ -1775,6 +1787,7 @@ export function plantCrop(state: GameState, id: number, kind: CropKind): boolean
   const b = state.byId.get(id) ?? null;
   if (plantError(state, b, kind) || !b) return false;
   state.coins -= CROPS[kind].cost;
+  sownAgain(state, b);
   b.crop = { kind, plantedAt: state.time };
   if (hands(state, 'sow')) b.assign = kind;
   state.stats.planted++;
@@ -1841,6 +1854,7 @@ export function harvestCrop(state: GameState, id: number): HarvestResult | null 
   // When it ripened: its planting time has moved with its pace (see seasons.ts), so exactly this.
   const ripeAt = b.crop.plantedAt + CROPS[b.crop.kind].growTime;
   const result = takeHarvest(state, b);
+  b.restSince = ripeAt;
   state.stats.harvested++;
   cheer(state, 'harvest');
   if (ripenedInSeason(result.crop, ripeAt)) state.stats.seasonal++;

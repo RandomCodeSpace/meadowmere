@@ -22,10 +22,11 @@ import { groupOf, isDecoration } from '../sim/categories';
 import {
   bestSchool, buildTime, improveTime, known, nextTowards, openTechs, reasonText, researchError, researchLeft, researchWaits, schoolAge,
 } from '../sim/research';
-import { QUESTS, currentQuest, goalIndex, isEraGoal, regionsOwned } from '../sim/quests';
+import { QUESTS, currentQuest, goalIndex, hallOf, isEraGoal, regionsOwned } from '../sim/quests';
 import { requestsOf, type RequestView } from '../sim/requests';
 import { siteOf, siteOfGoal, siteSpot, takerOf, type SiteKind } from '../sim/sites';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
+import { seedFor } from '../sim/seeds';
 import { shipsOf } from '../sim/ships';
 import { happinessTarget } from '../sim/sim';
 import {
@@ -243,7 +244,7 @@ function goalPrice(state: GameState): Cost {
     const home = nearest(state, (b) => moreBeds(state, b));
     return home ? improvementCost(state, home.kind) : FREE;
   }
-  if (quest.group === undefined && quest.era === undefined && quest.id !== 'star_best') return FREE;
+  if (quest.group === undefined && hallOf(quest) === undefined && quest.id !== 'star_best') return FREE;
   for (const g of leftBehind(state)) {
     if (quest.group && g.group !== quest.group) continue;
     if (g.missing[0]) return priceOf(defNow(state, g.missing[0].kind));
@@ -251,7 +252,7 @@ function goalPrice(state: GameState): Cost {
     const next = g.behind.map((id) => state.byId.get(id)!).find((b) => !b.improvement && !b.construction);
     if (next) return improvementCost(state, next.kind);
   }
-  const top = quest.era !== undefined && townHall(state);
+  const top = hallOf(quest) !== undefined && townHall(state);
   return top && !top.improvement ? improvementCost(state, top.kind) : FREE;
 }
 
@@ -369,17 +370,19 @@ function needFlow(state: GameState, ctx: GuideContext): GuideStep | null {
 function plantFlow(state: GameState, ctx: GuideContext, want?: CropKind): GuideStep | null {
   const empty = nearest(state, (b) => isKind(b.kind, 'field') && !b.crop);
   if (!empty) return null;
-  const crop = want ?? (ctx.tool.type === 'seed' ? ctx.tool.crop : 'wheat');
+  // The seed in hand is the player's choice; before that, the one that suits them.
+  const pick = want ?? seedFor(state) ?? undefined;
+  const crop = want ?? (ctx.tool.type === 'seed' ? ctx.tool.crop : pick ?? 'wheat');
   if (state.coins < CROPS[crop].cost || state.level < CROPS[crop].level) return null;
   if (ctx.tool.type !== 'seed') {
     // One field alone is quicker from its own strip: a tap on it, with whatever in hand, and a seed. (The first time shows where Plant is.)
     const alone = state.stats.planted > 0 && !ctx.selected && !state.buildings.some((b) => b !== empty && isKind(b.kind, 'field') && !b.crop);
     if (alone) return { kind: 'tile', id: empty.id, text: 'Tap the field' };
     if (ctx.selected?.id === empty.id) {
-      return want ? { kind: 'panel', act: 'plant', crop: want, text: `Plant ${CROPS[want].name.toLowerCase()}` } : { kind: 'panel', act: 'plant', text: 'Pick a seed' };
+      return pick ? { kind: 'panel', act: 'plant', crop: pick, text: `Plant ${CROPS[pick].name.toLowerCase()}` } : { kind: 'panel', act: 'plant', text: 'Pick a seed' };
     }
     if (ctx.selected) return null;
-    return want ? { kind: 'tool', tool: 'seed', crop: want, text: 'Tap Plant' } : { kind: 'tool', tool: 'seed', text: 'Tap Plant' };
+    return pick ? { kind: 'tool', tool: 'seed', crop: pick, text: 'Tap Plant' } : { kind: 'tool', tool: 'seed', text: 'Tap Plant' };
   }
   if (ctx.tool.crop !== crop) return { kind: 'seed', crop, text: `Pick ${CROPS[crop].name}` };
   return { kind: 'tile', id: empty.id, text: 'Tap to sow' };
@@ -518,8 +521,8 @@ function workFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   // But a field the player has opened for it is sown: what the hand began, it leads to the end.
   const begun = !!ctx.selected && isKind(ctx.selected.kind, 'field') && !ctx.selected.crop;
   if (begun || state.food < state.storage * (spare < 0 && price.coins ? PLENTY : 1)) {
-    // The seed in hand; with little to eat, the quickest.
-    const sow = plantFlow(state, ctx, hungry(state) ? 'wheat' : undefined);
+    // The seed in hand; with little to eat the quickest, but for a player who is seldom there for it.
+    const sow = plantFlow(state, ctx, hungry(state) && !seedFor(state) ? 'wheat' : undefined);
     if (sow) return sow;
   }
   // Wishes have a goal of their own first.
@@ -886,13 +889,13 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
   if (quest.quest.group === 'research') return researchFlow(state, ctx, missingTechs(state));
   if (quest.quest.tech) return techFlow(state, ctx, quest.quest.tech);
   // Every other goal happens on the map: nothing to point at while a sheet covers it, but for an order in the way of the goal.
-  if (ctx.sheet === 'orders' && (quest.quest.group || quest.quest.era !== undefined || id === 'star_best')) {
+  if (ctx.sheet === 'orders' && (quest.quest.group || hallOf(quest.quest) !== undefined || id === 'star_best')) {
     const stop = caravanStop(state);
     if (stop && showsOrder(state, stop) && leftBehind(state).some((g) => g.behind.includes(stop.id))) return caravanFlow(state, ctx);
   }
   if (ctx.sheet) return null;
 
-  if (quest.quest.era !== undefined) return eraFlow(state, ctx);
+  if (hallOf(quest.quest) !== undefined) return eraFlow(state, ctx);
 
   if (quest.quest.group || id === 'star_best') {
     const groups = leftBehind(state).filter((o) => id === 'star_best' || o.group === quest.quest.group);
@@ -922,11 +925,6 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
       return cropFlow(state, ctx, 'potato');
     case 'harvest_season10':
       return seasonFlow(state, ctx);
-    case 'fields4': {
-      const growing = state.buildings.filter((b) => b.crop).length;
-      if (growing >= 4) return null;
-      return plantFlow(state, ctx) ?? buildFlow(state, ctx, 'field');
-    }
     case 'collect5':
       return penFlow(state, ctx);
     case 'fish1':
@@ -1125,7 +1123,7 @@ export function goalWaiting(state: GameState): string {
       ? `${season.emoji} It is ${season.name.toLowerCase()}: ${names} thrive now. Harvest them before the season turns.`
       : `${season.emoji} Nothing you can grow thrives now. Plant shows each crop's season.`;
   }
-  if (id.startsWith('harvest') || id === 'plant' || id === 'fields4') {
+  if (id.startsWith('harvest') || id === 'plant') {
     if (state.buildings.some((b) => b.crop)) return '🌾 Your crops are growing.';
     return '🌱 Build a field, then plant seeds in it.';
   }

@@ -1,6 +1,6 @@
 import {
-  ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, EAT_SECONDS, ERAS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, MATERIALS, MAX_LEVEL,
-  MOVE_IN_HAPPINESS, LEVEL_OF, PLOT_COUNT, REQUESTS, REQUEST_NEAR, SHIPS, STORES, TAX_RATE, TECHS, TECH_ORDER, TICK, VALUE, isKind, DAY_SECONDS, SEASON_DAYS,
+  ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, CROPS, EAT_SECONDS, ERAS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, MATERIALS, MAX_LEVEL,
+  MOVE_IN_HAPPINESS, LEVEL_OF, PLOT_COUNT, REQUESTS, REQUEST_NEAR, SHIPS, STORES, TAX_RATE, TECHS, TECH_ORDER, THANKS_LAST_ERA, TICK, VALUE, isKind, DAY_SECONDS, SEASON_DAYS,
   type BuildingDef, type BuildingKind, type CropDef, type CropKind, type Material, type Region, type TechKind,
 } from '../../src/sim/defs';
 import { findPlace, giveShip, shipsOf, showSight } from '../../src/sim/ships';
@@ -14,9 +14,10 @@ import { trackAge, type AgesLog } from './ages';
 import { newLandmarkLog, buildTogether, trackLandmarks, type LandmarkLog } from './landmarks';
 import { newThingsLog, shortOf, trackThings, wildTree, type ThingsLog } from './things';
 import { newResearchLog, startNextResearch, techSavings, trackResearch, type ResearchLog } from './research';
-import { QUESTS, currentQuest, goalIndex, isEraGoal } from '../../src/sim/quests';
+import { QUESTS, currentQuest, goalIndex, hallOf, isEraGoal } from '../../src/sim/quests';
 import { activeFish, catchFish, collectBatch, fishingSpot, type Fish } from '../../src/sim/water';
 import { cropSeason } from '../../src/sim/seasons';
+import { seedFor } from '../../src/sim/seeds';
 import { seasonAt, yearPosition } from '../../src/sim/weather';
 import { doorstep, recompute, stepEconomy, taxesPerSecond } from '../../src/sim/sim';
 import { LAST_ERA, eraNeeds, leftBehind, populationCap, regionEra, type GroupState } from '../../src/sim/eras';
@@ -396,14 +397,16 @@ export function pickCropToPlant(
     }
   }
 
-  return pickBestCrop(catalog, state.level, state.coins, opts.mode, undefined, season);
+  // Who does not count the seconds takes the seed that Plant suggests.
+  const suggested = opts.mode === 'balanced' ? seedFor(state) : null;
+  return suggested ? CROPS[suggested] : pickBestCrop(catalog, state.level, state.coins, opts.mode, undefined, season);
 }
 
 /** The technology the active goal leads to; the hall's and its research goal, to the first key one still unknown. */
 function goalTech(state: GameState): TechKind | undefined {
   const quest = currentQuest(state)?.quest;
   // With every goal done, the last age's are still worth having.
-  if (!quest || quest.group === 'research' || quest.era) return keyTechs(state.era).find((tech) => !known(state, tech));
+  if (!quest || quest.group === 'research' || hallOf(quest) !== undefined) return keyTechs(state.era).find((tech) => !known(state, tech));
   // A goal of so many skills: the cheapest there is to learn next, or the first of those a better school teaches.
   if (quest.id.startsWith('skills')) {
     return openTechs(state).sort((a, b) => TECHS[a].coins - TECHS[b].coins)[0]
@@ -2146,6 +2149,7 @@ export function runStrategy(
   const stallTracker = new GoalStallTracker(spec.stallSeconds ?? DEFAULT_STALL_SECONDS);
   const happinessTracker = new HappinessTracker();
   const goalStood: Record<string, number> = {};
+  let rewardGap = 0;
 
   const minActionGap = 60 / Math.max(1, session.actionsPerMinute);
   let activeTime = 0;
@@ -2233,6 +2237,7 @@ export function runStrategy(
       stallTracker.update(state, activeTime);
       const goalUp = currentQuest(state)?.quest.id;
       if (goalUp) goalStood[goalUp] = (goalStood[goalUp] ?? 0) + dt;
+      if (state.era <= THANKS_LAST_ERA) rewardGap = Math.max(rewardGap, state.time - state.thanks.since);
 
       if (wall() + 1e-9 >= nextSnapshot) {
         snapshots.push(recordSnapshot(state, wall(), activeTime));
@@ -2325,6 +2330,7 @@ export function runStrategy(
     totalAutomated: state.automated,
     goalStalls: stallTracker.stalls,
     goalStood,
+    rewardGap,
     totalStallActiveSeconds,
     totalStallWallSeconds,
     snapshots,

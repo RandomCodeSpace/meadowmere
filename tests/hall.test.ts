@@ -8,7 +8,7 @@ import { BUILDINGS, ERAS, FESTIVAL_POINTS, type BuildingKind, type Group } from 
 import { ask } from './helpers';
 import { essentials, upToDate } from '../src/sim/eras';
 import { stepFestivals } from '../src/sim/festivals';
-import { QUESTS, currentQuest } from '../src/sim/quests';
+import { QUESTS, currentQuest, hallOf } from '../src/sim/quests';
 import { keyTechs } from '../src/sim/research';
 import { recompute } from '../src/sim/sim';
 import { centreOf, insertBuilding, newGame, onWildLand, townHall, type GameState } from '../src/sim/state';
@@ -167,7 +167,7 @@ describe('the goal flag', () => {
       // One that is still far off lets the next one come up.
       const { quest } = currentQuest(state)!;
       const [wish] = wishesOf(state, '/');
-      expect(wish!.picture, quest.id).toContain(quest.building || quest.improve || quest.landmark || quest.era !== undefined ? '<img' : 'class="art"');
+      expect(wish!.picture, quest.id).toContain(quest.building || quest.improve || quest.landmark || hallOf(quest) !== undefined ? '<img' : 'class="art"');
     }
   });
 });

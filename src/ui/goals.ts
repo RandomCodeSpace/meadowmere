@@ -5,7 +5,7 @@ import { icon, iconName, type IconName } from '../icons';
 import { BUILDINGS, FESTIVALS } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
 import { festivalOf } from '../sim/festivals';
-import { currentQuest } from '../sim/quests';
+import { currentQuest, hallOf } from '../sim/quests';
 import { requestsOf } from '../sim/requests';
 import { shipsOf } from '../sim/ships';
 import { siteOf, siteOfGoal } from '../sim/sites';
@@ -46,7 +46,7 @@ export function wishesOf(state: GameState, baseUrl: string): Wish[] {
   if (!goal) return asked;
   const { quest, current, target } = goal;
   const site = siteOfGoal(state, quest);
-  const kind = quest.building ?? quest.improve ?? (quest.era !== undefined ? 'townhall' : null);
+  const kind = quest.building ?? quest.improve ?? (hallOf(quest) !== undefined ? 'townhall' : null);
   return [{
     id: 'goal', picture: site ? sitePicture(site, siteOf(state, site).at, baseUrl) : kind && BUILDINGS[kind] ? pictureOf(defNow(state, kind).kind, state.era, baseUrl) : icon('goal'),
     text: quest.text, have: current, need: target, reward: [{ icon: 'coins', text: `+${number(quest.reward)}` }, ...(quest.wood ? [{ icon: iconName(resourceInfo('wood', state.era).emoji), text: `+${quest.wood}` }] : [])],

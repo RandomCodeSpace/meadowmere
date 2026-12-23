@@ -19,6 +19,8 @@ Flags:
 - `--jobs <n>`: maximum worker threads (default half of available CPU cores); workers run at low OS priority and print one-line progress to `stderr`.
 - `--compare <before.json> <after.json>`: compare two saved balance JSON files in one command and exit without running simulations.
 - `--apm <n>`: maximum actions per active minute for active styles; `casual_30m` plays 30-minute sittings at a slower pace and occasionally forgets checks, with no time passing between sittings (default `24`).
+  Before every change to the goals or the first two ages look at it too: `runs[*].goalStood` is how long each goal was up, `runs[*].rewardGap` the longest time in the first two ages
+  without a goal paid, a level or a villager's thanks (`tests/first-visits.test.ts` holds both). It collects from pens before it harvests, even when the village is hungry: a player who follows the hand does better.
 - `--stall-minutes <n>`: active minutes without goal progress before recording a stall (default `10`).
 - `--no-landmarks`: the players leave the landmarks alone, to compare the pace with and without them.
 - `--saves <folder>`: leave each village there as it stood at the start and the end of each age: `<style>-<seed>-age<1..7>-<start|end>.json`

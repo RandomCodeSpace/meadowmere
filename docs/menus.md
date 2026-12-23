@@ -153,6 +153,11 @@ A new goal that is not about one building needs its case in `guideStep`, and in 
 - **A new village starts quietly** (`src/ui/quiet.ts`): only the level, the goal, the coins, Settings and Build are there. Each
   other number and button appears when it first means something, with one short message. All of them have their place
   from the start and only become visible, so nothing moves under a finger. Every other village shows everything.
+- **Plant puts the seed that suits the player first**, picked already (`seedFor` in `src/sim/seeds.ts`): potatoes or corn for one whose fields rest for
+  long, and nothing changes for one who keeps up. Once a visit a line says why ("Corn waits for you while you are away from the fields."). A tap on another
+  seed is the player's choice, and Plant opens on theirs from then on. The hand suggests the same seed, and never takes one out of the player's hand.
+- **A villager says thank you** (`src/sim/thanks.ts`) when a player of the first two ages has worked for six minutes and nothing was paid: the villager
+  waves, hearts and "+25" rise over their home, and one message has their name and what for ("Clara: thank you for the bread.").
 - **Newcomers say hello.** The first villager of each of the first five homes steps out, waves and says their name in a
   label without a button; later one in ten does. The camera never moves for it.
 - **An age begins** (`src/moment.ts`): the light runs over the town, the name stands under the new hall, then the camera goes

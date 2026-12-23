@@ -11,6 +11,7 @@ import {
 import { regionEra } from '../sim/eras';
 import { isGreatWork } from '../sim/greatworks';
 import { cropTag } from '../sim/seasons';
+import { seedFor } from '../sim/seeds';
 import { atBuildLimit, buildLimit, buildingCount, canPutUp, defNow, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
 import { seasonAt } from '../sim/weather';
 import { withA } from '../sim/words';
@@ -56,6 +57,12 @@ export const priceWords = (price: readonly PricePart[]): string => price.map((p)
 /** The picture of a crop: its harvest. */
 export const cropIcon = (crop: CropKind): IconName => iconName(CROPS[crop].emoji);
 
+/** Why a crop that takes its time is suggested to a player who is seldom at the fields. */
+const WHY_FIRST: Partial<Record<CropKind, string>> = {
+  potato: 'Potatoes wait for you while you are away from the fields.',
+  corn: 'Corn waits for you while you are away from the fields.',
+};
+
 /** A crop's card: in Plant, and in the details of a field, where `act` is what a tap on it does. */
 export function cropCard(state: GameState, crop: CropKind, active: boolean, act?: 'plant' | 'assign'): string {
   const def = CROPS[crop];
@@ -90,6 +97,12 @@ export class BuildStrip {
   private group: GroupId = 'homes';
   private lastKind: Partial<Record<GroupId, BuildingKind>> = {};
   private lastCrop: CropKind = 'wheat';
+  /** The seed that Plant put first when it was opened, because it suits the player (see src/sim/seeds.ts). */
+  private suits: CropKind | null = null;
+  /** The player has picked another than that one: Plant opens on theirs. */
+  private ownSeed = false;
+  /** Why it is first has been said since the game was opened. */
+  private saidWhy = false;
   /** How far each group's row was scrolled when the player left it. */
   private left: Partial<Record<GroupId | 'plant', number>> = {};
   private state: GameState | null = null;
@@ -134,9 +147,9 @@ export class BuildStrip {
     });
   }
 
-  /** The crop Plant opens on: the one planted last. */
+  /** The crop Plant opens on: the one that suits the player, until they pick another; else the one planted last. */
   get crop(): CropKind {
-    return this.lastCrop;
+    return (!this.ownSeed && this.state && seedFor(this.state)) || this.lastCrop;
   }
 
   /** Opens Build where the player left it, or on a group: the same card picked, the row scrolled as it was. */
@@ -156,10 +169,20 @@ export class BuildStrip {
       }
     } else if (tool.type === 'seed') {
       this.lastCrop = tool.crop;
+      if (before.type !== 'seed') this.suggest(tool.crop);
     }
     // Opened again, the cards are put in order again.
     if (before.type !== tool.type) this.rowKey = '';
     if (this.state) this.update(this.state);
+  }
+
+  /** Plant opens: what suits the player stands first, and once a visit a line says why. */
+  private suggest(crop: CropKind): void {
+    this.suits = this.state && seedFor(this.state);
+    const why = this.suits && WHY_FIRST[this.suits];
+    if (!why || crop !== this.suits || this.saidWhy) return;
+    this.saidWhy = true;
+    this.handlers.toast(`${CROPS[crop].emoji} ${why}`, 'info');
   }
 
   /** Forgets what the player last picked. Call when a fresh village starts. */
@@ -167,6 +190,8 @@ export class BuildStrip {
     this.group = 'homes';
     this.lastKind = {};
     this.lastCrop = 'wheat';
+    this.suits = null;
+    this.ownSeed = this.saidWhy = false;
     this.left = {};
     this.rowKey = '';
   }
@@ -191,6 +216,7 @@ export class BuildStrip {
     }
     const short = Math.ceil(def.cost - state.coins);
     if (short > 0) this.handlers.toast(`${def.emoji} ${short} 🪙 more to go`, 'bad');
+    this.ownSeed = this.suits !== null && crop !== this.suits;
     this.handlers.setTool({ type: 'seed', crop });
   }
 
@@ -240,7 +266,7 @@ export class BuildStrip {
       this.stockKey = this.picked = '';
       setAttr(this.root, 'data-awning', build ? this.group : 'plant');
       setAttr(this.root, 'aria-label', build ? 'Build' : 'Plant');
-      this.cards.innerHTML = build ? this.kindCards(state, won) : CROP_ORDER.map((c) => cropCard(state, c, false)).join('');
+      this.cards.innerHTML = build ? this.kindCards(state, won) : [...CROP_ORDER].sort((a, b) => Number(b === this.suits) - Number(a === this.suits)).map((c) => cropCard(state, c, false)).join('');
       this.prices = [...this.cards.querySelectorAll<HTMLElement>('.card:not(.locked)')].map((el) => {
         const kind = (el.dataset.kind as BuildingKind | undefined) ?? null;
         return { el, kind, coins: kind ? defNow(state, kind).cost : CROPS[el.dataset.crop as CropKind].cost };
