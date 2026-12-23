@@ -13,10 +13,23 @@ import { clusterTriangles, frontFacingTriangles, visibleTriangleSteps, type View
 /** Serialises gzip decompression so WebKit never runs overlapping DecompressionStream instances. */
 let gunzipQueue: Promise<unknown> = Promise.resolve();
 
+/**
+ * WebKit is given a pack in pieces of this many bytes. Larger ones can end the whole page: with some files (the pack of the
+ * first age was one) an empty page that only unpacks them dies as well. Seen in WebKit 27.2 on Windows from 16 KB on.
+ */
+const PIECE = 4096;
+
 export function gunzip(buffer: ArrayBuffer): Promise<ArrayBuffer> {
-  const run = (): Promise<ArrayBuffer> => {
-    const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return new Response(stream).arrayBuffer();
+  const run = async (): Promise<ArrayBuffer> => {
+    const { readable, writable } = new DecompressionStream('gzip');
+    const feed = async (): Promise<void> => {
+      const writer = writable.getWriter();
+      for (let at = 0; at < buffer.byteLength; at += PIECE) await writer.write(new Uint8Array(buffer, at, Math.min(PIECE, buffer.byteLength - at)));
+      await writer.close();
+    };
+    // Both at once: the pieces go in only as fast as what comes out is taken.
+    const [out] = await Promise.all([new Response(readable).arrayBuffer(), feed()]);
+    return out;
   };
   const next = gunzipQueue.then(run, run);
   gunzipQueue = next.catch(() => undefined);
