@@ -146,6 +146,11 @@ most five words. It shows at once to a player who follows it, and after a pause 
 at is out of sight, it points at the goal, which leads there, from below all its words. It stands right at a card, in front of the tabs.
 `tests/follow.test.ts` plays a player who does only what the hand says, and `tests/hand-to-town.test.ts` follows it as far as the Town.
 `tests/late-hand.test.ts` follows it in two late cities and, by taps on the screen, `tests/e2e/late-hand.spec.ts` in one of them: between two things done it never points at the same thing twice.
+**The hand teaches the stroke** (`src/ui/slide.ts`; when: `strokeToShow` in `src/sim/stroke.ts`): to a player who taps fields one by one it shows, on three to
+five of them side by side, that one finger drawn over them takes them all. It presses down on the first, slides over the others twice and slowly, and says
+"Slide over the fields", or "Slide to sow" with a seed in hand. The words stand still over the fields. It comes 1.5 seconds after the last press, only where all of the
+row is in sight and no strip but Plant is open, ends with any press, and never comes again once the player has done it ("All in one stroke!") or has seen it three times. For less motion it is a
+still picture with an arrow. While it shows, the pointing hand rests.
 A new goal that is not about one building needs its case in `guideStep`, and in `goalPrice` when it costs something.
 
 ## Small moments

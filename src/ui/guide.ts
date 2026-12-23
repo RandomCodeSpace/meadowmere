@@ -27,6 +27,7 @@ import { requestsOf, type RequestView } from '../sim/requests';
 import { siteOf, siteOfGoal, siteSpot, takerOf, type SiteKind } from '../sim/sites';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
 import { shipsOf } from '../sim/ships';
+import { STROKE_LEAST, strokeShown, strokeToShow, type Stroke } from '../sim/stroke';
 import { happinessTarget } from '../sim/sim';
 import {
   WAGON_H, WAGON_W, canFill, caravanHere, caravanStop, cartSpot, merchantHere, swapError,
@@ -34,14 +35,16 @@ import {
 import {
   atBuildLimit, buildingAt, canPutUp, cropStage, defNow, hasAdjacentWater, landError, limitOf, onWildLand, placementError, plotLand, plotRect, produceReady, regionAt,
   improvementCost, tileOwned, townHall, upgradeError, upgradePrice, waitsForRoom,
-  type Building, type Cost, type GameState, landLevel, landPrice,
+  type Building, type Cost, type GameState, centreOf, landLevel, landPrice,
 } from '../sim/state';
 import { activeFish, fishingSpot, type Fish } from '../sim/water';
 import { seasonAt } from '../sim/weather';
 import { withA } from '../sim/words';
 import { formatTime, setText } from './dom';
 import type { Tool } from './hud';
+import { panelsNow } from './lazy';
 import { hasMaterials, materialCost, materialSource } from './resources';
+import type { SlideHand } from './slide';
 import { stage, type StageRect } from './stage';
 import { goalBox, progressBox, stripBox } from './strip';
 
@@ -1234,6 +1237,8 @@ interface Projector {
   openWater(state: GameState, points: readonly { x: number; y: number }[]): { x: number; y: number } | null;
   /** A point of a building that a finger really reaches as things stand (tiles, and height), or its top when all of it is hidden. */
   pointOn(state: GameState, b: Building): { x: number; y: number; h: number };
+  /** What a finger finds at a point of the screen. */
+  pickBuilding(sx: number, sy: number, state: GameState): { building: Building | null };
 }
 
 /** How long the player must pause, after the tutorial goals, before the pointer offers help. */
@@ -1244,6 +1249,10 @@ const READ_MS = 9000;
 const LOOK_MS = 15000;
 /** A press this near (pixels) to what the hand points at is taken as following it. */
 const FOLLOW_REACH = 60;
+/** The hand teaches the stroke in so many showings at most, this long after the last press and after the showing before. */
+const SHOWINGS = 3;
+const LESSON_MS = 1500;
+const LESSON_GAP_MS = 20_000;
 /** How long what the hand points at may be out of sight before it points at the way there. */
 const LOST_MS = 1200;
 /** The hand's size on the stage (34 px type) and how far it bobs (styles.css, #guide .hand and guide-down). */
@@ -1374,6 +1383,7 @@ export class Guide {
       }
       this.lastPress = performance.now();
       this.pressing = true;
+      this.endLesson();
       this.follows = this.armed = false;
       if (this.visible) {
         const at = stage.fromPage(e.clientX, e.clientY, this.screen);
@@ -1395,6 +1405,7 @@ export class Guide {
 
   /** Steps aside at once, until the next `update`: something else has the player's eyes. */
   rest(): void {
+    this.endLesson();
     this.visible = false;
     this.root.hidden = true;
   }
@@ -1434,6 +1445,14 @@ export class Guide {
     const active = !this.pressing && (tutorial || still > IDLE_MS || this.asked || this.follows);
     this.leading = tutorial || this.asked || this.follows;
     if (!this.pressing) this.byGoal = false;
+    if (this.teach(state, ctx)) {
+      // One hand at a time.
+      this.step = this.away = this.ground = null;
+      this.key = '';
+      this.visible = false;
+      this.root.hidden = true;
+      return;
+    }
     let step: GuideStep | null = null;
     if (active && state.quest < QUESTS.length) {
       const toolKey = ctx.tool.type === 'build' ? `b:${ctx.tool.kind}` : ctx.tool.type === 'seed' ? `s:${ctx.tool.crop}` : ctx.tool.type;
@@ -1589,7 +1608,108 @@ export class Guide {
 
   /** Where the hand's words stand over the village, or null while it rests. */
   get words(): { left: number; top: number; right: number; bottom: number } | null {
+    if (this.lesson) return this.slide!.words;
     return this.visible && !this.mute ? this.tipBox : null;
+  }
+
+  // ---- The stroke over the fields (src/sim/stroke.ts, slide.ts) -------------------
+
+  private slide: SlideHand | null = null;
+  /** The showing that runs. */
+  private lesson: Stroke | null = null;
+  private lessonState: GameState | null = null;
+  private showings = 0;
+  private nextLesson = 0;
+  /** The hand has begun to teach it: when the player does it next, that deserves a word. */
+  private taught = false;
+
+  /** True while the hand slides over the fields: it needs every frame. */
+  get teaching(): boolean {
+    return !!this.lesson;
+  }
+
+  /** The player has drawn one finger over fields. True once, when the hand had shown them how. */
+  learnt(): boolean {
+    const { taught } = this;
+    this.taught = false;
+    return taught;
+  }
+
+  /** Begins or goes on with a showing, when it is time for one. True while it runs. */
+  private teach(state: GameState, ctx: GuideContext): boolean {
+    if (state !== this.lessonState) {
+      this.lesson = null;
+      this.slide?.end();
+      this.lessonState = state;
+      this.showings = this.nextLesson = 0;
+      this.taught = false;
+    }
+    if (state.strokeKnown) {
+      this.endLesson();
+      return false;
+    }
+    const seed = ctx.tool.type === 'seed' ? ctx.tool.crop : null;
+    // A player who has just asked about the goal is shown that first.
+    const asking = this.asked && this.lastPress === 0;
+    const free = !this.pressing && !asking && !ctx.sheet && !ctx.selected && !ctx.label && (ctx.plot ?? null) === null && (seed || ctx.tool.type === 'none');
+    if (this.lesson) {
+      // Something else took the fields, or the map moved them away.
+      const { act, fields } = this.lesson;
+      this.measure();
+      if (free && fields.every((b) => state.byId.has(b.id) && (act === 'sow' ? !!seed && !b.crop : cropStage(state, b) === 3) && this.fieldClear(b))) return true;
+      this.endLesson();
+      return false;
+    }
+    const now = performance.now();
+    if (!free || now < this.nextLesson || (now - this.lastPress < LESSON_MS && !this.follows)) return false;
+    // Not looked for more than twice a second.
+    this.nextLesson = now + 500;
+    const panels = panelsNow();
+    const stroke = panels && strokeToShow(state, seed);
+    if (!stroke) return false;
+    this.measure();
+    const fields = this.fieldsInSight(state, stroke.fields);
+    if (!fields) return false;
+    this.slide ??= new panels.SlideHand(this.ui, (b) => !this.overlapsTop(b.left, b.top, b.right, b.bottom) && !this.menus.some((m) => b.left < m.right && b.right > m.left && b.top < m.bottom && b.bottom > m.top));
+    this.lesson = { act: stroke.act, fields };
+    this.taught = true;
+    this.slide.begin(fields.map(centreOf), stroke.act === 'sow' ? 'Slide to sow' : 'Slide over the fields', matchMedia('(prefers-reduced-motion: reduce)').matches, now);
+    this.slide.frame(now, this.projector);
+    return true;
+  }
+
+  /** Ends the showing that runs. After the last that counts it never comes again. */
+  private endLesson(): void {
+    if (!this.lesson) return;
+    this.lesson = null;
+    const seen = this.slide!.end();
+    this.nextLesson = performance.now() + (seen ? LESSON_GAP_MS : LESSON_MS);
+    if (seen && ++this.showings >= SHOWINGS) strokeShown(this.lessonState!);
+  }
+
+  /** The middle of a field is in sight, with room for the hand under it. */
+  private fieldClear(b: Building): boolean {
+    const c = centreOf(b);
+    const p = this.projector.groundToScreen(c.x, c.y, 0, this.screen);
+    return this.clearOfInterface(p.x, p.y, 30, 20, 54);
+  }
+
+  /** The longest part of the row that shows, from the end where a finger finds the field: the stroke has to begin on it. */
+  private fieldsInSight(state: GameState, row: readonly Building[]): Building[] | null {
+    let best: Building[] = [];
+    let run: Building[] = [];
+    for (const b of row) {
+      if (this.fieldClear(b) && stage.elementAt(this.screen.x, this.screen.y) === this.canvas) run.push(b);
+      else run = [];
+      if (run.length > best.length) best = run;
+    }
+    if (best.length < STROKE_LEAST) return null;
+    const found = (b: Building): boolean => {
+      const c = centreOf(b);
+      const p = this.projector.groundToScreen(c.x, c.y, 0, this.screen);
+      return this.projector.pickBuilding(p.x, p.y, state).building === b;
+    };
+    return found(best[0]!) ? best : found(best[best.length - 1]!) ? best.reverse() : null;
   }
 
   private touch = { id: 0, at: 0, x: 0, y: 0, h: 0 };
@@ -1632,6 +1752,7 @@ export class Guide {
 
   /** Every frame: keeps a pointer on the map pinned to its spot while the map moves. Writes only a transform. */
   frame(): void {
+    if (this.lesson && !this.slide!.frame(performance.now(), this.projector)) this.endLesson();
     if (!this.visible || !this.ground) return;
     const p = this.projector.groundToScreen(this.ground.x, this.ground.y, this.ground.h, this.screen);
     this.moveTo(p.x, p.y);
