@@ -107,8 +107,10 @@ test('a tap on a panel before panels.js arrives opens as soon as the chunk loads
   await context.close();
 });
 
-for (const [first, name] of [['#btn-settings', 'Settings'], ['#btn-town', 'the map']] as const) {
-  test(`Build tapped after ${name}, before panels.js arrives, is all that opens`, async ({ browser }) => {
+for (const [first, then, name] of [
+  ['#btn-settings', '#toolbar [data-tool="build"]', 'Build after Settings'], ['#btn-town', '#toolbar [data-tool="build"]', 'Build after the map'], ['#btn-settings', '#btn-town', 'the map after Settings'],
+] as const) {
+  test(`tapped before panels.js arrives, the last one opens alone: ${name}`, async ({ browser }) => {
     const context = await browser.newContext({ serviceWorkers: 'block' });
     const page = await context.newPage();
     let releasePanels!: () => void;
@@ -119,15 +121,14 @@ for (const [first, name] of [['#btn-settings', 'Settings'], ['#btn-town', 'the m
     });
     await openGame(page);
     await page.locator(first).tap();
-    await page.locator('#toolbar [data-tool="build"]').tap();
-    await expect(page.locator('#palette')).toBeVisible();
+    await page.locator(then).tap();
     const arrived = page.waitForResponse('**/assets/panels-*.js');
     releasePanels();
     await (await arrived).finished();
     await page.waitForTimeout(500);
-    await expect(page.locator('#palette')).toBeVisible();
+    await expect(page.locator('#palette')).toBeVisible({ visible: then !== '#btn-town' });
     await expect(page.locator('#panel')).toBeHidden();
-    expect(await page.evaluate(() => (window as unknown as { meadowmere: { map: { isOpen: boolean } } }).meadowmere.map.isOpen)).toBe(false);
+    expect(await page.evaluate(() => (window as unknown as { meadowmere: { map: { isOpen: boolean } } }).meadowmere.map.isOpen)).toBe(then === '#btn-town');
     await context.close();
   });
 }
