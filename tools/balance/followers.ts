@@ -12,7 +12,7 @@ export function runFollower(player: number, n: number): FollowerResult {
 
 const minute = (m: number | null): string => (m === null ? '-' : m.toFixed(1));
 
-/** For each player: when the hand showed the stroke, when the Village came, the goal that stood longest, and hunger. */
+/** For each player: when the hand showed the stroke, when the Village came, the goal that stood longest, hunger, and how long the hand rested beside something ripe. */
 export function formatFollowers(results: readonly FollowerResult[]): string {
   const out = [`Players who follow the hand, minutes in villages 1 to ${results.length / FOLLOWERS.length}:`];
   for (const [player, { who, pace, away, here }] of FOLLOWERS.entries()) {
@@ -25,6 +25,7 @@ export function formatFollowers(results: readonly FollowerResult[]): string {
       `  Village       ${runs.map((r) => minute(r.village)).join('  ')}  middle ${minute(middle === Infinity ? null : middle)}`,
       `  longest goal  ${longest.map(([goal, minutes]) => `${goal} ${minute(minutes)}`).join('  ')}`,
       `  seconds without food  ${runs.map((r) => r.hungry).join('  ')}`,
+      `  silent beside something ripe  ${runs.map((r) => r.silent).join('  ')}`,
     );
   }
   return out.join('\n');

@@ -125,8 +125,10 @@ it once fell silent. So a step is only given when the one after it exists too (`
 - When a store is seven tenths full and the goal waits, it leads to a ship that takes some, or else to the old place or the Great Work that can take the goods,
   and to the crate there (`fullFlow`); or to a place for a Great Work that has none yet. In the first age only food goes there, from
   nine tenths on. What the goal is saving for stays, and so does the villagers' food for five minutes.
-- When the store fills up, it takes a small harvest only if there is room left for the one the goal waits for, growing or ripe (potatoes, the goal's pens), and
-  for three fields of a row while the lesson of the stroke is due (`leavesRoom`, `strokeRoom`). Meanwhile it goes on with the other work.
+- When the store fills up, it takes a small harvest only if there is room left for the one the goal waits for, growing or ripe (potatoes, the goal's pens). Every way to a
+  harvest asks the same rule (`gatherable`). Meanwhile it goes on with the other work; when there is none, it points at what the goal waits for and says "Keep room for the potatoes" (`roomFlow`).
+- For the lesson of the stroke it keeps room for three fields of a row too, but for 12 seconds at most, when they are ripe or nearly so and the room will do (`strokeRoom`). **Beside something
+  ripe that has room it never shows nothing for more than 15 seconds** (`tests/hand-to-village.test.ts`).
 - With a Great Work in hand the camera goes to the free ground nearest to the hall, green tiles show where it fits, and the
   hand points at one (`roomForWork`). The Wind Garden has a ring on the water until its first step stands: a tap there opens it.
 - A new field goes right beside another (`siteFor`), so that one stroke of the finger takes them all. Everything else gets a tile of room round it.

@@ -135,6 +135,11 @@ describe('following the hand', () => {
         }
         expect(step.text.split(' ').length, step.text).toBeLessThanOrEqual(5);
         silent = quiet = 0;
+        // Why it leaves a ripe field: a word to read and no step. This player waits too.
+        if (step.text.startsWith('Keep room for')) {
+          pass(state, 1);
+          continue;
+        }
         // Never round in circles, opening and closing the same thing: soon something in the village must change.
         const village = [goal, state.rev, ...Object.values(state.stats)].join();
         turns = village === last ? turns + 1 : 0;

@@ -36,8 +36,10 @@ Flags:
 
 `pnpm balance -- --followers` plays four players who only do what the hand points at, in nine new villages, in about 15 seconds: a tap every 0.9 seconds (very quick), every
 2.5 (quick), every 10 (very slow), and one who plays 40 seconds and looks away for 60. For each it prints when the hand showed the stroke, when the Village came, the goal that stood longest,
-and hunger. Look at it before every change to the hand, the goals or the first two ages. `tests/hand-to-village.test.ts` holds the same players (`playFollower`) to their limits: a Village within 45 minutes for
-the slow ones; for the very quick one no goal of the first ten minutes over four minutes, and the stroke shown within ten.
+hunger, and the longest time in which something ripe had room in the store and the hand showed nothing. Look at it before every change to the hand, the goals or the first two ages. `tests/hand-to-village.test.ts` holds the same players (`playFollower`) to their limits: a Village within 45 minutes for
+the slow ones; for the very quick one no goal of the first ten minutes over four minutes, and the stroke shown within ten;
+and for all of them never more than 15 seconds of that silence. These players see every lesson the rules allow. On the screen a button or a roof can be in front of the fields, so with real taps
+it comes later or not at all: `playFollower(…, false)` plays somebody who never sees it.
 A quick player finds other faults than a slow one: their store is full from minute five on, and they stand still when something big waits for room.
 
 `tests/follower.ts` plays somebody who only does what the hand points at, at any pace. It builds where the hand builds (`siteFor` in `src/ui/guide.ts`), and every

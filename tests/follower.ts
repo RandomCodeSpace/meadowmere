@@ -12,7 +12,7 @@ import { giveShip } from '../src/sim/ships';
 import { step } from '../src/sim/sim';
 import { bringTo, siteOf, siteOfGoal, takerOf } from '../src/sim/sites';
 import {
-  buyPlot, collectProduce, cropStage, harvestCrop, markCanal, newGame, placeBuilding, placementError, plantCrop, produceReady, removeBuilding, upgradeBuilding, waitsForRoom, type GameState,
+  buyPlot, collectProduce, cropStage, harvestCrop, isReady, markCanal, newGame, onWildLand, placeBuilding, placementError, plantCrop, produceReady, removeBuilding, upgradeBuilding, waitsForRoom, type GameState,
 } from '../src/sim/state';
 import { fieldTaken, strokeShown, strokeToShow } from '../src/sim/stroke';
 import { caravanHere, fillOrder, swapWithMerchant } from '../src/sim/trade';
@@ -178,19 +178,30 @@ export interface FollowerRun {
   stood: Map<string, number>;
   /** Seconds without anything to eat. */
   hungry: number;
+  /** The longest time, in seconds, in which something ripe had room in the store and the hand showed nothing; and the minute it ended. */
+  silent: number;
+  silentAt: number;
 }
 
-/** Plays new village number `n` until it is a Village, for so many minutes at most. */
-export function playFollower({ pace, here, away }: (typeof FOLLOWERS)[number], n: number, minutes: number): FollowerRun {
+/** Nothing is open, something ripe has room, and the hand rests. */
+const rests = ({ state, ctx }: Follower): boolean => !ctx.sheet && !ctx.selected && (ctx.plot ?? null) === null
+  && state.producers.some((b) => !onWildLand(state, b) && isReady(state, b) && !waitsForRoom(state, b)) && !handStep(state, ctx);
+
+/**
+ * Plays new village number `n` until it is a Village, for so many minutes at most. The rules say when the lesson may be shown; on the screen a button or
+ * a roof can be in front of the fields. `sees` false is a player for whom that is always so.
+ */
+export function playFollower({ pace, here, away }: (typeof FOLLOWERS)[number], n: number, minutes: number, sees = true): FollowerRun {
   const p = follower(newGame(fairMorningSeed(n * 7654321)));
   const { state, ctx } = p;
-  const run: FollowerRun = { village: null, lesson: null, stood: new Map(), hungry: 0 };
+  const run: FollowerRun = { village: null, lesson: null, stood: new Map(), hungry: 0, silent: 0, silentAt: 0 };
+  let quiet = 0;
   for (let tick = 0; tick < minutes * 600 && run.village === null; tick++) {
     const t = tick / 10;
     const goal = currentQuest(state)?.quest.id ?? '';
     run.stood.set(goal, (run.stood.get(goal) ?? 0) + 1 / 600);
     if (t % (here + away) < here) {
-      if (watches(p, t)) run.lesson ??= t / 60;
+      if (sees && watches(p, t)) run.lesson ??= t / 60;
       else if (t >= p.nextTap) {
         p.nextTap = t + pace;
         const s = handStep(state, ctx);
@@ -200,7 +211,11 @@ export function playFollower({ pace, here, away }: (typeof FOLLOWERS)[number], n
     }
     step(state, 0.1);
     state.events.length = 0;
-    if (tick % 10 === 0 && state.food < 1 && state.population > 0) run.hungry++;
+    if (tick % 10 === 0) {
+      if (state.food < 1 && state.population > 0) run.hungry++;
+      quiet = t >= p.lesson.until && rests(p) ? quiet + 1 : 0;
+      if (quiet > run.silent) Object.assign(run, { silent: quiet, silentAt: t / 60 });
+    }
     if (state.era > 0) run.village = (tick + 1) / 600;
   }
   return run;

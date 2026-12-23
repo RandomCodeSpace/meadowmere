@@ -206,7 +206,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `stroke.ts` says when the hand shows that one stroke of the finger harvests or sows all fields side by side (`strokeToShow`): once,
   to a player who has taken `STROKE_TAPS` fields one by one. `main.ts` counts them (`fieldTaken`); `strokeKnown` is saved as `sk`. It needs three fields side by side, so the hand puts
   a new field right beside another (`siteFor` in `guide.ts`); a follower in a test must build there too (`tests/follower.ts`), or it hides what the hand does wrong.
-  A full store has no room for three fields at once, so the hand leaves that free while the lesson is due (`strokeRoom`), as it does for the harvest a goal waits for (`leavesRoom` in `guide.ts`).
+  A full store has no room for three fields at once, so the hand leaves that free for a few seconds when the lesson is due (`strokeRoom`), and for the harvest a goal waits for as long as it takes, with a word about it (`gatherable`, `roomFlow` in `guide.ts`).
   `src/ui/slide.ts` is that hand (`lookAt`: how it moves), and `teach` in `guide.ts` begins and ends its showings. A finger that goes down on a ripe field with room for it, or
   with a seed in hand on an empty one, never moves the map; `src/input/way.ts` sees to it that a quick one leaves out no field.
   `seeds.ts` is the seed that suits how a player plays (`seedFor`): the longer fields rest, ripe or empty, until the player sows them again (`state.fieldRest`, saved
