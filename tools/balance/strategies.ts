@@ -2145,6 +2145,7 @@ export function runStrategy(
 
   const stallTracker = new GoalStallTracker(spec.stallSeconds ?? DEFAULT_STALL_SECONDS);
   const happinessTracker = new HappinessTracker();
+  const goalStood: Record<string, number> = {};
 
   const minActionGap = 60 / Math.max(1, session.actionsPerMinute);
   let activeTime = 0;
@@ -2230,6 +2231,8 @@ export function runStrategy(
       trackActs(acts, state, dt, income, was, era);
       trackAge(ages, state, dt, income, tapped, drainMarks(state, wall(), activeTime, seenLevels, levelTimes, cameUp, questTimes, ctx.trade));
       stallTracker.update(state, activeTime);
+      const goalUp = currentQuest(state)?.quest.id;
+      if (goalUp) goalStood[goalUp] = (goalStood[goalUp] ?? 0) + dt;
 
       if (wall() + 1e-9 >= nextSnapshot) {
         snapshots.push(recordSnapshot(state, wall(), activeTime));
@@ -2321,6 +2324,7 @@ export function runStrategy(
     acts,
     totalAutomated: state.automated,
     goalStalls: stallTracker.stalls,
+    goalStood,
     totalStallActiveSeconds,
     totalStallWallSeconds,
     snapshots,
