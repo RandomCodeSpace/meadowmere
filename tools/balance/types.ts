@@ -170,6 +170,8 @@ export interface RunSummary {
   /** Harvests and batches the hands brought in. */
   totalAutomated: number;
   goalStalls: GoalStall[];
+  /** Seconds each goal was up, by its id. */
+  goalStood: Record<string, number>;
   totalStallActiveSeconds: number;
   totalStallWallSeconds: number;
   snapshots: Snapshot[];

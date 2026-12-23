@@ -109,7 +109,7 @@ async function startSite(): Promise<Site> {
         const newJs = `assets/${newJsBase}`;
         let jsText = (await (await fetch(new URL(oldJs, url))).text()).replaceAll(oldAge4, newAge4);
         sw = sw.replaceAll(oldAge4, newAge4).replaceAll(oldJs, newJs);
-        html = html.replaceAll(oldJs, newJs);
+        html = html.replaceAll(oldAge4, newAge4).replaceAll(oldJs, newJs);
         // Any split chunk (such as cloud sync when VITE_CLOUD_URL is set) that imports the entry bundle
         // must also point at the new entry bundle so v2 stays self-contained offline.
         const extraChunks = [...new Set(sw.match(/assets\/(?!index-)[A-Za-z0-9_-]+\.js/g) ?? [])];

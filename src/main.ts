@@ -1,7 +1,6 @@
 // Wires everything together: loads models and the saved village, runs the
 // fixed-step simulation, and turns touches into game actions.
 
-import { NEWEST_CHANGE, unseenChanges } from './ui/changelog';
 import type { GameAudio, Sfx } from './audio';
 import { emptyMix, worldMix, type WorldMix } from './world-mix';
 import { Controls, type Point } from './input/controls';
@@ -13,8 +12,7 @@ import { worksFromLink } from './render/greatworkview';
 import { isGreatWork } from './sim/greatworks';
 import { improveAll, improveAllPlan, stopImproveAll } from './sim/improve';
 import { FINISHED } from './sim/landmarks';
-import { bringTo, isWork, siteOf, siteOfGoal, siteSpot, type SiteKind } from './sim/sites';
-import { STEP_WORDS } from './ui/landmark';
+import { STEP_WORDS, bringTo, isWork, siteOf, siteOfGoal, siteSpot, type SiteKind } from './sim/sites';
 import { greetCitizen, setStressWalkers, stressWalkerCount } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, GREAT_WORKS, GREAT_WORK_STEPS, LANDMARKS, MAP_H, MAP_W, REGION_INFO, SEASONS, SHIPS, TECHS, TICK, WEATHER, isKind, FESTIVALS,
@@ -36,7 +34,7 @@ import {
   isClearableNature, isDecorOrPath, villagerInfo,
 } from './sim/inspect';
 import { SAVE_KEY, openVillage, type Opening } from './keep';
-import { circle, judge, overall, PhoneCheck, report, type About, type PartName } from './phone-check';
+import type { About, PartName, PhoneCheck } from './phone-check';
 import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
 import { refundText } from './sim/resources';
 import { step } from './sim/sim';
@@ -58,13 +56,14 @@ import { roomHelp, wishHelp } from './ui/play';
 import { techIcon } from './ui/techs';
 import { compact, formatTime } from './ui/dom';
 import { goalPlace, stepPlace } from './ui/goalplace';
-import { Editor } from './ui/editor';
-import { EditStrip } from './ui/editstrip';
-import { VillageMap } from './ui/map';
-import { CheckLine } from './ui/phonecheck';
+import type { Editor } from './ui/editor';
+import type { EditStrip } from './ui/editstrip';
+import { loadPanels, onPanelsError, panelsNow, type Panels } from './ui/lazy';
+import type { VillageMap } from './ui/map';
+import type { CheckLine } from './ui/phonecheck';
 import { Newcomer } from './ui/newcomer';
 import { materialCost, shortMaterialToast } from './ui/resources';
-import { DEFAULT_SETTINGS, isStandalone, VERSION, type Settings, type Sharpness } from './ui/settings';
+import { DEFAULT_SETTINGS, type Settings, type Sharpness } from './ui/settings-types';
 import { stage, type StageRect } from './ui/stage';
 import { progressBox, stripBox } from './ui/strip';
 import { AgeMoment } from './moment';
@@ -234,6 +233,8 @@ function lazyAudio(): GameAudio {
   };
 }
 
+const CLOSED_MAP = { isOpen: false } as const;
+
 class Game {
   state: GameState;
   private tool: Tool = { type: 'none' };
@@ -257,7 +258,9 @@ class Game {
     fromX: number; fromZ: number; toX: number; toZ: number; t: number; cover?: number;
     zoom?: { from: number; to: number }; seconds?: number; end?: () => void;
   } | null = null;
-  private map: VillageMap;
+  private mapView: VillageMap | null = null;
+  get map(): { readonly isOpen: boolean } { return this.mapView ?? CLOSED_MAP; }
+  private get mapOpen(): boolean { return this.mapView?.isOpen ?? false; }
   /** The village is being rearranged: time stands still, and fingers and the picture belong to the editor's draft. */
   private editor: Editor | null = null;
   private strip: EditStrip | null = null;
@@ -426,29 +429,7 @@ class Game {
       this.showSuggestion();
     });
 
-    this.map = new VillageMap(document.getElementById('ui')!, {
-      go: (place, kind) => {
-        this.map.close();
-        if (kind === 'hall') this.goHome();
-        else this.goTo(kind === 'stuck' ? { ...place, building: undefined } : place);
-        if (kind === 'stuck') this.hud.showStuck();
-        if (kind === 'goal') this.guide.ask();
-        if (kind === 'ship') this.hud.showShips();
-      },
-      leave: () => this.flyBack(),
-      goal: () => goalPlace(this.state),
-      ships: () => renderer.shipPlaces(this.state),
-      edit: () => {
-        this.flyBack();
-        this.edit();
-      },
-      project: (x, y) => renderer.groundToScreen(x, y),
-      click: () => {
-        this.audio.unlock();
-        this.audio.play('tap');
-      },
-    });
-
+    onPanelsError(() => this.onPanelsChunkError());
     this.controls = new Controls(canvas, renderer, {
       press: () => {
         this.audio.unlock();
@@ -466,7 +447,7 @@ class Game {
       strokeEnd: (p, cancelled) => (this.editor ? this.editor.strokeEnd(p, cancelled) : this.strokeEnd(p, cancelled)),
       tap: (p) => {
         if (renderer.world) {
-          if (this.map.isOpen) this.map.tap(p.gx, p.gy);
+          if (this.mapView?.isOpen) this.mapView.tap(p.gx, p.gy);
         } else if (this.editor) this.editor.tap(p);
         else this.tap(p);
       },
@@ -479,7 +460,7 @@ class Game {
       cancel: () => {
         if (this.check) this.stopCheck();
         else if (this.editor) this.editor.release();
-        else if (this.map.isOpen) this.flyBack();
+        else if (this.mapOpen) this.flyBack();
         else if (this.tool.type !== 'none') this.setTool({ type: 'none' });
         else if (this.hud.sheetKind) this.hud.closeSheet();
         else {
@@ -528,7 +509,7 @@ class Game {
     });
     // A step of a landmark or a Great Work is done: the camera glides there, and as it arrives the step springs up.
     const rises = (site: { x: number; z: number; tall?: number }): void => {
-      if (this.check || this.editor || this.stroke || this.map.isOpen || this.tool.type !== 'none' || renderer.eraAnimating || this.moment.active) return;
+      if (this.check || this.editor || this.stroke || this.mapOpen || this.tool.type !== 'none' || renderer.eraAnimating || this.moment.active) return;
       this.closeBubble();
       this.glideTo(site.x, site.z, site.tall ? this.freeArea() : null, undefined, site.tall);
     };
@@ -544,17 +525,25 @@ class Game {
     else this.hud.quiet.begin(this.state);
     this.hud.update(this.state);
     this.hud.loaded();
-    // What's new since this player's last version waits in a letter; a brand-new village needs no history.
-    try {
-      if (saved) this.hud.offerNews(unseenChanges(localStorage.getItem(WHATS_NEW_KEY)));
-      else this.newsRead();
-    } catch { /* No storage: skip the note. */ }
     requestAnimationFrame((now) => {
       this.frame(now);
       // Said after the first picture: that one takes long on a slow phone, and the words would be gone before anybody could read them.
       if (loaded && saved) this.welcomeBack(Date.now() - saved.savedAt);
       const word = NOT_WHOLE[how];
       if (word) this.hud.toast(word, 'bad');
+      // Warm the deferred UI panels chunk right after the first frame, and check What's new once it arrives.
+      void loadPanels().then((p) => {
+        if (!p) return;
+        try {
+          if (saved) this.hud.offerNews(p.unseenChanges(localStorage.getItem(WHATS_NEW_KEY)));
+          else localStorage.setItem(WHATS_NEW_KEY, p.NEWEST_CHANGE);
+        } catch { /* No storage: skip the note. */ }
+      });
+      // Start background next-age loading and offline caching strictly after the first frame has rendered.
+      setTimeout(() => {
+        this.prefetchAges();
+        registerServiceWorker(this);
+      }, 500);
     });
   }
 
@@ -606,7 +595,7 @@ class Game {
     this.syncViewport();
     // The canvas's own (untransformed) size: the landscape size even while the stage is turned.
     this.renderer.resize(this.canvas.clientWidth, this.canvas.clientHeight);
-    if (this.map?.isOpen && !this.glide) {
+    if (this.mapView?.isOpen && !this.glide) {
       this.renderer.worldView(this.renderer.view);
       this.renderer.applyView();
     }
@@ -618,12 +607,13 @@ class Game {
     const at = hall ? centreOf(hall) : { x: MAP_W / 2, y: MAP_H / 2 };
     view.span = ZOOM_USUAL;
     if (this.state.waterVersion >= SEA_VERSION) {
-      // A village made by the sea opens with its hall in the upper left and the harbour bay filling the lower right
-      // (see src/sim/coast.ts), its shore clear of the buttons along the bottom.
-      // On a narrow screen the goal stands under the level: the hall goes to its right.
+      // A village made by the sea opens left of the middle, clear of the goal's words, with the harbour bay (see src/sim/coast.ts)
+      // and its ship in sight on the right. For that a young one is seen from a little further away, on a narrow screen most:
+      // there the goal stands under the level, and the hall goes a little lower.
       const short = Math.min(stage.width, stage.height);
       const narrow = document.getElementById('ui')!.classList.contains('narrow');
-      const from = groundOffset((narrow ? -0.08 : -0.24) * stage.width, -0.21 * stage.height, view.span, short);
+      if (this.state.era < 2) view.span *= narrow ? 1.22 : 1.11;
+      const from = groundOffset((narrow ? -0.06 : -0.1) * stage.width, (narrow ? -0.06 : -0.1) * stage.height, view.span, short);
       view.x = at.x - from.x;
       view.z = at.y - from.z;
       this.renderer.applyView();
@@ -668,6 +658,9 @@ class Game {
   prefetchAges(): void {
     const models = this.renderer.models;
     for (const age of neededAges(this.state)) void models.ensureAge(age);
+    if (this.state.festivals.won.length > 0 || this.state.buildings.some((b) => Object.hasOwn(FESTIVALS, b.kind))) {
+      void models.ensureFestivals(undefined, true);
+    }
     if (this.renderer.eraAnimating || this.pendingEra !== null || this.moment.active) return;
     const next = nextAgeFor(this.state.era);
     if (next) void models.ensureAge(next, undefined, true);
@@ -719,7 +712,34 @@ class Game {
   }
 
   private newsRead(): void {
-    try { localStorage.setItem(WHATS_NEW_KEY, NEWEST_CHANGE); } catch { /* The letter comes again next time. */ }
+    const loaded = panelsNow();
+    if (loaded) {
+      try { localStorage.setItem(WHATS_NEW_KEY, loaded.NEWEST_CHANGE); } catch { /* The letter comes again next time. */ }
+    } else {
+      void loadPanels().then((p) => {
+        if (!p) return;
+        try { localStorage.setItem(WHATS_NEW_KEY, p.NEWEST_CHANGE); } catch { /* The letter comes again next time. */ }
+      });
+    }
+  }
+
+  /** Called when the deferred UI chunk cannot be loaded (e.g. an open page after a new release removed old hashes). */
+  private onPanelsChunkError(): void {
+    this.save(true);
+    this.hud.offerUpdate(() => {
+      this.save(true);
+      void navigator.serviceWorker?.getRegistration?.()
+        .then((reg) => {
+          if (reg?.waiting) {
+            reg.waiting.postMessage('skip-waiting');
+            setTimeout(() => location.reload(), 1500);
+          } else {
+            location.reload();
+          }
+        })
+        .catch(() => location.reload());
+    });
+    this.hud.toast('A new version is ready. Tap New version to reload.', 'info');
   }
 
   /** After a while away: the village stood still, and this is what it was busy with. Nothing is ever lost or missed. */
@@ -1091,28 +1111,66 @@ class Game {
   /** Where the camera was when it set off to show the whole world. */
   private before = { x: 0, z: 0, span: ZOOM_USUAL };
 
+  private ensureMap(p: Panels): VillageMap {
+    if (!this.mapView) {
+      this.mapView = new p.VillageMap(document.getElementById('ui')!, {
+        go: (place, kind) => {
+          this.mapView?.close();
+          if (kind === 'hall') this.goHome();
+          else this.goTo(kind === 'stuck' ? { ...place, building: undefined } : place);
+          if (kind === 'stuck') this.hud.showStuck();
+          if (kind === 'goal') this.guide.ask();
+          if (kind === 'ship') this.hud.showShips();
+        },
+        leave: () => this.flyBack(),
+        goal: () => goalPlace(this.state),
+        ships: () => this.renderer.shipPlaces(this.state),
+        edit: () => {
+          this.flyBack();
+          this.edit();
+        },
+        project: (x, y) => this.renderer.groundToScreen(x, y),
+        click: () => {
+          this.audio.unlock();
+          this.audio.play('tap');
+        },
+      });
+    }
+    return this.mapView;
+  }
+
   /** The map button: the camera flies up until the whole world shows, and the pins come out (see src/ui/map.ts). */
   private flyUp(): void {
-    if (this.map.isOpen || this.editor || this.renderer.eraAnimating || this.pendingEra !== null) return;
-    this.setTool({ type: 'none' });
-    this.closeBubble();
-    this.select(null);
-    const r = this.renderer;
-    // On the way back down from the last look the camera has not been anywhere new.
-    if (!r.world) Object.assign(this.before, r.view);
-    this.moment.drop();
-    this.leads = false;
-    r.coverBottom = 0;
-    r.world = true;
-    this.map.open(this.state);
-    const to = r.worldView(this.fitted);
-    this.fly(to.x, to.z, to.span, () => this.map.arrived());
+    const run = (p: Panels): void => {
+      if (this.mapOpen || this.editor || this.renderer.eraAnimating || this.pendingEra !== null) return;
+      this.setTool({ type: 'none' });
+      this.closeBubble();
+      this.select(null);
+      const r = this.renderer;
+      // On the way back down from the last look the camera has not been anywhere new.
+      if (!r.world) Object.assign(this.before, r.view);
+      this.moment.drop();
+      this.leads = false;
+      r.coverBottom = 0;
+      r.world = true;
+      const map = this.ensureMap(p);
+      map.open(this.state);
+      const to = r.worldView(this.fitted);
+      this.fly(to.x, to.z, to.span, () => map.arrived());
+    };
+    const loaded = panelsNow();
+    if (loaded) run(loaded);
+    else {
+      // While the code is on its way the last tap counts: a strip that waits for it too stays away, and so does the map once something else was opened.
+      this.hud.closeSheet();
+      void loadPanels(true).then((p) => { if (p && this.tool.type === 'none' && !this.hud.sheetKind) run(p); });
+    }
   }
 
   /** Puts the map away, back to where the camera was. Does nothing while it is not open. */
   private flyBack(): void {
-    if (!this.map.isOpen) return;
-    this.map.close();
+    if (!this.mapView?.isOpen) return;
+    this.mapView.close();
     this.fly(this.before.x, this.before.z, this.before.span);
   }
 
@@ -1261,7 +1319,7 @@ class Game {
     const over = this.bubble?.target;
     this.guideCtx.label = over?.type === 'building' ? over.id : !!over && over.type !== 'newcomer';
     this.guideCtx.wish = this.wished;
-    this.guideCtx.sheet = this.map.isOpen || this.editor ? 'other' : this.hud.sheetKind;
+    this.guideCtx.sheet = this.mapOpen || this.editor ? 'other' : this.hud.sheetKind;
     return this.guideCtx;
   }
 
@@ -1346,60 +1404,65 @@ class Game {
 
   /** Starts editing the village, with a building already picked up when the player chose Move on it. */
   private edit(pickUp?: Building): void {
-    if (this.editor || this.renderer.eraAnimating || this.pendingEra !== null) return;
-    this.setTool({ type: 'none' });
-    this.closeBubble();
-    this.select(null);
-    this.flyBack();
-    this.moment.drop();
-    const r = this.renderer;
-    const point = (sx: number, sy: number): Point => {
-      const g = r.screenToGround(sx, sy);
-      return { gx: g.x, gy: g.y, sx, sy };
+    const run = (p: Panels): void => {
+      if (this.editor || this.renderer.eraAnimating || this.pendingEra !== null) return;
+      this.setTool({ type: 'none' });
+      this.closeBubble();
+      this.select(null);
+      this.flyBack();
+      this.moment.drop();
+      const r = this.renderer;
+      const point = (sx: number, sy: number): Point => {
+        const g = r.screenToGround(sx, sy);
+        return { gx: g.x, gy: g.y, sx, sy };
+      };
+      const strip = new p.EditStrip(document.getElementById('ui')!, (kind) => pictureOf(kind, this.state.era, import.meta.env.BASE_URL), {
+        sweep: () => this.editor?.sweep(),
+        putAwaySelected: () => this.editor?.putAwaySelected(),
+        undo: () => this.editor?.undo(),
+        cancel: () => this.editor?.cancel(),
+        done: () => this.editor?.done(),
+        take: (kind) => this.editor?.take(kind),
+        pull: (kind, sx, sy) => this.editor?.pull(kind, point(sx, sy)),
+        pullTo: (sx, sy) => this.editor?.strokeMove(point(sx, sy)),
+        pullEnd: (sx, sy, cancelled) => this.editor?.strokeEnd(point(sx, sy), cancelled),
+        click: () => this.audio.play('tap'),
+      });
+      this.strip = strip;
+      this.menuEls.push(strip.el);
+      document.getElementById('ui')!.classList.add('editing');
+      this.editor = new p.Editor(this.state, {
+        renderer: r,
+        refuse: (error, kind) => this.refuse(error, kind),
+        say: (text, kind) => this.hud.toast(text, kind),
+        sound: (name) => this.audio.play(name),
+        sight: () => {
+          const free = this.freeArea();
+          return (x, y) => !!free && this.inSight(x, y, free);
+        },
+        middle: () => r.screenToGround(stage.width / 2, stage.height * 0.45),
+        overStrip: (sx, sy) => this.overStrip(sx, sy),
+        goTo: (b) => {
+          const c = centreOf(b);
+          this.glideTo(c.x, c.y);
+        },
+        changed: () => {
+          if (this.editor) strip.show(this.editor.view);
+        },
+        close: (applied) => {
+          this.endEdit();
+          if (!applied) return;
+          this.save();
+          this.hud.toast('The village is rearranged.', 'good');
+        },
+      }, pickUp);
+      r.continueWith(this.editor.edit.state);
+      r.setArranging(this.editor.edit.state);
+      strip.show(this.editor.view);
     };
-    const strip = new EditStrip(document.getElementById('ui')!, (kind) => pictureOf(kind, this.state.era, import.meta.env.BASE_URL), {
-      sweep: () => this.editor?.sweep(),
-      putAwaySelected: () => this.editor?.putAwaySelected(),
-      undo: () => this.editor?.undo(),
-      cancel: () => this.editor?.cancel(),
-      done: () => this.editor?.done(),
-      take: (kind) => this.editor?.take(kind),
-      pull: (kind, sx, sy) => this.editor?.pull(kind, point(sx, sy)),
-      pullTo: (sx, sy) => this.editor?.strokeMove(point(sx, sy)),
-      pullEnd: (sx, sy, cancelled) => this.editor?.strokeEnd(point(sx, sy), cancelled),
-      click: () => this.audio.play('tap'),
-    });
-    this.strip = strip;
-    this.menuEls.push(strip.el);
-    document.getElementById('ui')!.classList.add('editing');
-    this.editor = new Editor(this.state, {
-      renderer: r,
-      refuse: (error, kind) => this.refuse(error, kind),
-      say: (text, kind) => this.hud.toast(text, kind),
-      sound: (name) => this.audio.play(name),
-      sight: () => {
-        const free = this.freeArea();
-        return (x, y) => !!free && this.inSight(x, y, free);
-      },
-      middle: () => r.screenToGround(stage.width / 2, stage.height * 0.45),
-      overStrip: (sx, sy) => this.overStrip(sx, sy),
-      goTo: (b) => {
-        const c = centreOf(b);
-        this.glideTo(c.x, c.y);
-      },
-      changed: () => {
-        if (this.editor) strip.show(this.editor.view);
-      },
-      close: (applied) => {
-        this.endEdit();
-        if (!applied) return;
-        this.save();
-        this.hud.toast('The village is rearranged.', 'good');
-      },
-    }, pickUp);
-    r.continueWith(this.editor.edit.state);
-    r.setArranging(this.editor.edit.state);
-    strip.show(this.editor.view);
+    const loaded = panelsNow();
+    if (loaded) run(loaded);
+    else void loadPanels(true).then((p) => { if (p) run(p); });
   }
 
   private overStrip(sx: number, sy: number): boolean {
@@ -1429,54 +1492,68 @@ class Game {
 
   // ---- The phone check (src/phone-check.ts) ------------------------------------
 
+  private checkMod: Panels | null = null;
+
   /** Flies over the village by itself and measures how fast it is drawn. `pace`: shorter parts, for automated checks. */
   startCheck(pace = 1): void {
     const r = this.renderer;
-    if (this.check || this.editor || this.map.isOpen || r.eraAnimating || this.pendingEra !== null || this.moment.active) return;
-    this.hud.closeSheet();
-    this.setTool({ type: 'none' });
-    this.closeBubble();
-    this.select(null);
-    this.leads = this.guide.armed = false;
-    r.coverBottom = 0;
+    if (this.check || this.editor || this.mapOpen || r.eraAnimating || this.pendingEra !== null || this.moment.active) return;
     Object.assign(this.checkFrom, r.view);
-    const hall = townHall(this.state);
-    this.checkAt = hall ? centreOf(hall) : { x: MAP_W / 2, y: MAP_H / 2 };
-    this.check = new PhoneCheck(structuredClone(this.state), pace);
-    this.checkLine = new CheckLine(document.getElementById('ui')!, () => this.stopCheck());
-    this.checkLine.update(this.check.left);
-    r.continueWith(this.check.village);
-    this.checkView('normal');
+    const run = (p: Panels): void => {
+      if (this.check || this.editor || this.mapOpen || r.eraAnimating || this.pendingEra !== null || this.moment.active) return;
+      this.checkMod = p;
+      this.hud.closeSheet();
+      this.setTool({ type: 'none' });
+      this.closeBubble();
+      this.select(null);
+      this.leads = this.guide.armed = false;
+      r.coverBottom = 0;
+      Object.assign(this.checkFrom, r.view);
+      const hall = townHall(this.state);
+      this.checkAt = hall ? centreOf(hall) : { x: MAP_W / 2, y: MAP_H / 2 };
+      this.check = new p.PhoneCheck(structuredClone(this.state), pace);
+      this.checkLine = new p.CheckLine(document.getElementById('ui')!, () => this.stopCheck());
+      this.checkLine.update(this.check.left);
+      r.continueWith(this.check.village);
+      this.checkView('normal');
+    };
+    const loaded = panelsNow();
+    if (loaded) run(loaded);
+    else void loadPanels(true).then((p) => { if (p) run(p); });
   }
 
   /** Sets off to where a part of the check begins. */
   private checkView(part: PartName): void {
+    const p = this.checkMod;
+    if (!p) return;
     // From high up: as far as this screen allows. Aimed further, the view would stop short in a few frames and then slide sideways.
     const span = part === 'close' ? ZOOM_CLOSE : part === 'high' ? this.renderer.widest() : ZOOM_USUAL;
-    circle(this.checkAt.x, this.checkAt.y, span, 0, this.fitted);
+    p.circle(this.checkAt.x, this.checkAt.y, span, 0, this.fitted);
     const { x, z } = this.fitted;
     if (part === 'map') {
       this.flyUp();
       Object.assign(this.before, { x, z, span });
-    } else if (this.map.isOpen) this.flyBack();
+    } else if (this.mapOpen) this.flyBack();
     else this.fly(x, z, span);
   }
 
   /** Once a frame while it runs: notes the last one, and moves the camera on. */
   private flyCheck(check: PhoneCheck, ms: number): void {
+    const p = this.checkMod;
+    if (!p) return;
     const r = this.renderer;
     const begins = check.frame(ms, r.drawCalls, r.triangles);
     if (begins === 'over') this.stopCheck(true);
     else if (begins) this.checkView(begins);
-    else if (!this.glide && !this.map.isOpen && !r.world) {
-      circle(this.checkAt.x, this.checkAt.y, r.view.span, check.round, r.view);
+    else if (!this.glide && !this.mapOpen && !r.world) {
+      p.circle(this.checkAt.x, this.checkAt.y, r.view.span, check.round, r.view);
       r.applyView();
     }
   }
 
   /** Back to the village as it was, and its time runs on. `done`: the check came to its end, and says how it went. */
   private stopCheck(done = false): void {
-    const { check } = this;
+    const { check, checkMod: p } = this;
     if (!check) return;
     this.check = null;
     this.checkLine?.remove();
@@ -1484,26 +1561,26 @@ class Game {
     this.accumulator = 0;
     this.renderer.continueWith(this.state);
     Object.assign(this.before, this.checkFrom);
-    if (this.map.isOpen) this.flyBack();
+    if (this.mapOpen) this.flyBack();
     else this.fly(this.before.x, this.before.z, this.before.span);
-    if (!done) {
+    if (!done || !p) {
       this.hud.toast('Phone check stopped', 'info');
       return;
     }
     const parts = check.log.numbers();
-    this.hud.showCheck(judge(parts), overall(parts), report(parts, this.aboutPhone()));
+    this.hud.showCheck(p.judge(parts), p.overall(parts), p.report(parts, this.aboutPhone(p)));
   }
 
   /** What the report says beside the numbers: nothing about who or where the player is. */
-  private aboutPhone(): About {
+  private aboutPhone(p: Panels): About {
     const { settings: s, state, renderer: r, canvas } = this;
     const crowd = stressWalkerCount(state);
     return {
-      version: VERSION,
+      version: p.VERSION,
       screen: { width: stage.width, height: stage.height, ratio: window.devicePixelRatio },
       drawn: { width: Math.round(canvas.clientWidth * r.pixelRatio), height: Math.round(canvas.clientHeight * r.pixelRatio) },
       held: stage.turned ? 'upright' : 'sideways',
-      installed: isStandalone(),
+      installed: p.isStandalone(),
       settings: {
         sharpness: s.sharpness, shadows: s.shadows, weather: s.weatherFx, saveBattery: s.saveBattery, sound: s.sound, worldSounds: s.worldSounds, speed: state.speed,
       },
@@ -2537,6 +2614,7 @@ class Game {
         }
         case 'festival': {
           const { kind, basket } = event;
+          void this.renderer.models.ensureFestivals(undefined, true);
           const hall = townHall(this.state);
           if (hall) {
             const c = centreOf(hall);
@@ -2587,7 +2665,7 @@ class Game {
   private beginEraTransition(fromEra: number, toEra: number): void {
     // Seen from where the player was, not from up over the whole world.
     if (this.renderer.world) {
-      this.map.close();
+      this.mapView?.close();
       this.glide = null;
       this.renderer.world = false;
       Object.assign(this.renderer.view, this.before);
@@ -2723,7 +2801,7 @@ class Game {
       }
     }
     // Down again from the whole world: from here on the view keeps to its limits.
-    if (this.renderer.world && !this.map.isOpen && !this.glide) {
+    if (this.renderer.world && !this.mapOpen && !this.glide) {
       this.renderer.world = false;
       this.renderer.applyView();
     }
@@ -2776,7 +2854,7 @@ class Game {
         else this.checkLine?.update(this.check.left);
       }
       if (this.hud.sheetKind) this.flyBack();
-      this.map.update(this.state);
+      this.mapView?.update(this.state);
     }
     this.guide.frame();
     this.renderer.words.hand = this.guide.words;
@@ -2857,6 +2935,7 @@ async function boot(): Promise<void> {
     const land = loadLand(import.meta.env.BASE_URL);
     await models.load(import.meta.env.BASE_URL, {
       ages: neededAges(loaded),
+      festivals: !!loaded?.buildings.some((b) => Object.hasOwn(FESTIVALS, b.kind)),
       onProgress: (done, total) => {
         if (fill) fill.style.transform = `scaleX(${done / total})`;
       },
@@ -2870,13 +2949,6 @@ async function boot(): Promise<void> {
     if (models.missing.length > 0) game.warnMissingModels();
     (window as unknown as { meadowmere: Game }).meadowmere = game;
     void navigator.storage?.persist?.();
-    // Start background next-age loading and offline caching after the first frame settles.
-    requestAnimationFrame(() => {
-      setTimeout(() => {
-        game.prefetchAges();
-        registerServiceWorker(game);
-      }, 500);
-    });
   } catch (error) {
     if (text) text.textContent = 'This device could not start the game (3D graphics unavailable).';
     throw error;

@@ -30,7 +30,7 @@ function village(era: number, id: string): GameState {
 
 describe('the goal of an age', () => {
   // For each age, a goal that comes before it and that a village can have open when its hall stands.
-  const open = ['upgrade', 'happy90', 'quarry', 'regions4', 'pop190', 'pop230'];
+  const open = ['orders10', 'happy90', 'quarry', 'regions4', 'pop190', 'pop230'];
 
   it('is paid within a second of its hall, once, and the goal that was open stays', () => {
     expect(open).toHaveLength(LAST_ERA);
@@ -45,7 +45,6 @@ describe('the goal of an age', () => {
       hall.improvement = { to: ERAS[era]!.hall, startedAt: 0 };
       finishImprovement(state, hall);
       expect(state.era).toBe(era);
-      state.wood = 1000;
       const coins = state.coins;
       stepEconomy(state, 1);
       expect(paid(state, goal.id), goal.id).toBe(1);
@@ -58,8 +57,7 @@ describe('the goal of an age', () => {
   });
 
   it('is paid once to a saved village that has the hall and never got its coins', () => {
-    const old = village(1, 'upgrade');
-    old.wood = 100;
+    const old = village(1, 'orders10');
     const state = deserialize(JSON.parse(JSON.stringify(serialize(old, 0))))!;
     expect(paid(state, 'village')).toBe(0);
     const coins = state.coins;
@@ -83,7 +81,12 @@ describe('a goal that waits', () => {
     collect5: [0, (s) => { s.stats.collected = 5; }],
     land1: [0, (s) => { s.owned[s.owned.indexOf(0)] = 1; }],
     orders10: [0, (s) => { s.stats.filled = 10; }],
-    upgrade: [1, (s) => { s.stats.upgraded = 1; }],
+    orders15: [0, (s) => { s.stats.filled = 15; }],
+    harvest100: [0, (s) => { s.stats.harvested = 100; }],
+    collect30: [0, (s) => { s.stats.collected = 30; }],
+    orders25: [0, (s) => { s.stats.filled = 25; }],
+    collect40: [0, (s) => { s.stats.collected = 40; }],
+    collect60: [0, (s) => { s.stats.collected = 60; }],
     landmark1: [1, places(1)],
     school: [1, (s) => { put(s, 'school_2'); }],
     harvest_season10: [1, (s) => { s.stats.seasonal = 10; }],
@@ -102,7 +105,7 @@ describe('a goal that waits', () => {
   };
 
   it('is paid within a second of being done, with the stores empty and nothing else to do for it', () => {
-    const waiting = QUESTS.filter((q) => q.waits && !q.group && !q.id.startsWith('star')).map((q) => q.id);
+    const waiting = QUESTS.filter((q) => (q.waits || q.quiet) && !q.group && !q.id.startsWith('star')).map((q) => q.id);
     expect(Object.keys(DONE)).toEqual(waiting);
     for (const [id, [era, make]] of Object.entries(DONE)) {
       const state = village(era, id);
@@ -122,5 +125,78 @@ describe('a goal that waits', () => {
     stepEconomy(state, 1);
     expect(paid(state, 'landmark8')).toBe(1);
     expect(paid(state, 'work_tower_of_light')).toBe(0);
+  });
+});
+
+describe('the goals round the first hall', () => {
+  /** What was paid for along the way never comes up: the first hall stays the goal while the coins for it come in. */
+  const byAndBy = ['orders15', 'harvest100', 'collect30', 'orders25', 'collect40', 'collect60'];
+
+  it('stay on the hall while what the player does all the time pays as a surprise', () => {
+    const state = village(0, 'orders15');
+    state.goalsPaid.push('ready_research_0');
+    Object.assign(state.stats, { filled: 14, harvested: 99, collected: 59 });
+    stepEconomy(state, 1);
+    expect(currentQuest(state)!.quest.id).toBe('village');
+    expect(byAndBy.filter((id) => paid(state, id))).toEqual(['collect30', 'collect40']);
+    Object.assign(state.stats, { filled: 25, harvested: 100, collected: 60 });
+    stepEconomy(state, 1);
+    expect(byAndBy.filter((id) => paid(state, id))).toEqual(byAndBy);
+    expect(currentQuest(state)!.quest.id).toBe('village');
+  });
+
+  // The goals from here on as they were saved until the first improvement was asked for after the hall instead of before it.
+  const before = ['upgrade', 'ready_research_0', 'village', 'landmark1', 'stoneyard', 'canal', 'pop24', 'school', 'windmill', 'sawmill', 'workshop', 'duckhouse', 'assign', 'harvest60', 'harvest_season10'];
+  /** The village as such a save has it: on the goal `q`, with `gp` paid beyond it. */
+  function saved(era: number, q: string, gp: string[] = []): GameState {
+    const save = JSON.parse(JSON.stringify(serialize(village(era, 'orders15'), 0)));
+    return deserialize({ ...save, q, gp })!;
+  }
+
+  it('never come up, and hold up no other goal, for a village that is slow at them', () => {
+    const state = village(1, 'harvest100');
+    state.goalsPaid = QUESTS.slice(0, at('assign')).map((q) => q.id).filter((id) => id !== 'harvest100' && id !== 'school');
+    state.stats.harvested = 83;
+    put(state, 'school');
+    recompute(state);
+    // The better school is far off: it is still the goal to save for.
+    expect(currentQuest(state)!.quest.id).toBe('school');
+    // Once it stands, what it teaches is next.
+    state.goalsPaid.push('school');
+    expect(currentQuest(state)!.quest.id).toBe('assign');
+    state.stats.harvested = 100;
+    stepEconomy(state, 1);
+    expect(paid(state, 'harvest100')).toBe(1);
+    expect(currentQuest(state)!.quest.id).toBe('assign');
+  });
+
+  it('are not lost to a hamlet that was saving for the hall', () => {
+    const state = saved(0, 'upgrade', ['ready_research_0']);
+    stepEconomy(state, 1);
+    expect(currentQuest(state)!.quest.id).toBe('village');
+    const hall = townHall(state)!;
+    hall.improvement = { to: ERAS[1]!.hall, startedAt: 0 };
+    finishImprovement(state, hall);
+    stepEconomy(state, 1);
+    expect(paid(state, 'village')).toBe(1);
+    expect(currentQuest(state)!.quest.id).toBe('home2');
+  });
+
+  it('are paid once to a village on any of them, and never again', () => {
+    for (const [i, q] of before.entries()) {
+      if (i > 0 && i < 3) continue;
+      // On the first improvement a village had been paid for the hall, or missed it.
+      for (const gp of i === 0 ? [['ready_research_0'], ['ready_research_0', 'village', 'landmark1', 'stoneyard']] : [[]]) {
+        const state = saved(1, q, gp);
+        const had = new Set([...before.slice(0, i), ...gp]);
+        stepEconomy(state, 1);
+        const texts = new Set(state.events.flatMap((e) => (e.type === 'quest' ? [e.text] : [])));
+        for (const quest of QUESTS) if (had.has(quest.id)) expect(texts.has(quest.text), `${q}: ${quest.id}`).toBe(false);
+        if (had.has('village')) expect(texts.size, q).toBe(0);
+        else expect([...texts], q).toEqual([goalOf(1).text]);
+        // Whoever stands past the first improvement had been paid for it.
+        expect(paid(state, 'home2'), q).toBe(i === 0 ? 0 : 1);
+      }
+    }
   });
 });

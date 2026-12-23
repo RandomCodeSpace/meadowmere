@@ -1241,12 +1241,15 @@ describe('goals', () => {
 
   it('places saves from before goals had names where they really were', () => {
     const at = (id: string): number => QUESTS.findIndex((q) => q.id === id);
-    // The first version had 17 goals; "Grow to 24 villagers" was the 13th.
-    expect(questFromSave(undefined, 12, {})).toBe(at('pop24'));
+    // The first version had 17 goals; "Grow to 24 villagers" was the 13th (it asks for 32 today).
+    expect(questFromSave(undefined, 12, {})).toBe(at('pop32'));
     // After home upgrades were added it was the 14th.
-    expect(questFromSave(undefined, 13, { upgraded: 0 })).toBe(at('pop24'));
+    expect(questFromSave(undefined, 13, { upgraded: 0 })).toBe(at('pop32'));
     // After animals it was the 16th (trading goals have come before it since).
-    expect(questFromSave(undefined, 15, { upgraded: 0, collected: 0 })).toBe(at('pop24'));
+    expect(questFromSave(undefined, 15, { upgraded: 0, collected: 0 })).toBe(at('pop32'));
+    // Goals that moved or are gone: the first improvement goes back to the wait for the first hall, sixty crops on to the next goal.
+    expect(questFromSave(undefined, 12, { upgraded: 0 })).toBe(at('orders15'));
+    expect(questFromSave(undefined, 14, {})).toBe(at('harvest_season10'));
     // Nonsense starts from the beginning.
     expect(questFromSave(undefined, Number.NaN, {})).toBe(0);
     expect(questFromSave(42, 'x', undefined)).toBe(0);

@@ -17,7 +17,7 @@ import { LAMP } from './harbour';
 import type { LandmarkSite } from '../sim/landmarks';
 import { onPad, padAt } from './landmarks';
 import { LAND_BORDER, LAND_RES, readLand, type LandFile } from './landfile';
-import { gunzip } from './models';
+import { fetchWithPreload, gunzip } from './models';
 import { isGzip } from './pack';
 
 const smooth = (a: number, b: number, x: number): number => {
@@ -28,7 +28,7 @@ const smooth = (a: number, b: number, x: number): number => {
 /** Fetches the baked land. */
 export async function loadLand(baseUrl: string): Promise<LandFile> {
   const file = packFile('land.bin');
-  const response = await fetch(`${baseUrl}${file}`);
+  const response = await fetchWithPreload(`${baseUrl}${file}`);
   if (!response.ok) throw new Error(`${file}: ${response.status}`);
   let buffer = await response.arrayBuffer();
   if (isGzip(new Uint8Array(buffer))) buffer = await gunzip(buffer);
@@ -74,7 +74,27 @@ export class Terrain {
       this.pads.push({ site, y: Math.min(PAD_TOP, Math.max(0, this.shaped(site.x, site.z, h[j * W + i]!))) });
     }
     for (let j = 0; j < H; j++) {
-      for (let i = 0; i < W; i++) h[j * W + i] = this.levelled(i / LAND_RES - LAND_BORDER, j / LAND_RES - LAND_BORDER, h[j * W + i]!);
+      const z = j / LAND_RES - LAND_BORDER;
+      const row = j * W;
+      for (let i = 0; i < W; i++) h[row + i] = this.shaped(i / LAND_RES - LAND_BORDER, z, h[row + i]!);
+    }
+    // Apply landmark levelling only inside each pad's bounding box instead of scanning all 440×440 samples per pad.
+    for (const { site, y } of this.pads) {
+      const r = site.half + 3;
+      const i0 = Math.max(0, Math.floor((site.x - r + LAND_BORDER) * LAND_RES));
+      const i1 = Math.min(W - 1, Math.ceil((site.x + r + LAND_BORDER) * LAND_RES));
+      const j0 = Math.max(0, Math.floor((site.z - r + LAND_BORDER) * LAND_RES));
+      const j1 = Math.min(H - 1, Math.ceil((site.z + r + LAND_BORDER) * LAND_RES));
+      for (let j = j0; j <= j1; j++) {
+        const z = j / LAND_RES - LAND_BORDER;
+        const row = j * W;
+        for (let i = i0; i <= i1; i++) {
+          const x = i / LAND_RES - LAND_BORDER;
+          if (x >= 0 && z >= 0 && x <= MAP_W && z <= MAP_H) continue;
+          const k = row + i;
+          h[k] = h[k]! + (y - h[k]!) * padAt(site, x, z);
+        }
+      }
     }
     const shelter = this.shelter();
     const shape = new Uint8Array(W * H * 4);
@@ -186,14 +206,6 @@ export class Terrain {
   private pads: { site: LandmarkSite; y: number }[] = [];
   private sums = new Float32Array((MAP_W * LAND_RES / 2 + 1) * (MAP_H * LAND_RES / 2 + 1) * 3);
 
-  /** The finished height at a point: that of the land, level where a landmark stands. */
-  private levelled(x: number, z: number, baked: number): number {
-    let h = this.shaped(x, z, baked);
-    if (x >= 0 && z >= 0 && x <= MAP_W && z <= MAP_H) return h;
-    for (const { site, y } of this.pads) h += (y - h) * padAt(site, x, z);
-    return h;
-  }
-
   /** The baked height at a point, cut by the village's river, road and coast. */
   private shaped(x: number, z: number, baked: number): number {
     if (x >= 0 && z >= 0 && x <= MAP_W && z <= MAP_H) return 0;
@@ -217,30 +229,63 @@ export class Terrain {
   /** How open to the sky each sample is, 1 on ridges and plains to about 0.4 deep in a gully: from how much higher the land round it stands. */
   private shelter(): Float32Array {
     const { width: W, height: H, heights: h } = this;
-    const out = new Float32Array(W * H).fill(1);
-    let from = h;
-    const blur = (source: Float32Array, r: number): Float32Array => {
-      const pass = (v: Float32Array, along: number, across: number, step: number, stride: number): Float32Array => {
-        const to = new Float32Array(v.length);
-        for (let line = 0; line < across; line++) {
-          let sum = 0;
-          const at = (q: number): number => v[line * stride + Math.min(along - 1, Math.max(0, q)) * step]!;
-          for (let q = -r; q <= r; q++) sum += at(q);
-          for (let q = 0; q < along; q++) {
-            to[line * stride + q * step] = sum / (2 * r + 1);
-            sum += at(q + r + 1) - at(q - r);
-          }
+    const len = W * H;
+    const out = new Float32Array(len).fill(1);
+    const tmp = new Float32Array(len);
+    const mean = new Float32Array(len);
+    const blur = (r: number): void => {
+      const inv = 1 / (2 * r + 1);
+      const wEnd = W - 1 - r;
+      for (let y = 0; y < H; y++) {
+        const row = y * W;
+        let sum = h[row]! * (r + 1);
+        for (let x = 1; x <= r; x++) sum += h[row + x]!;
+        for (let x = 0; x < r; x++) {
+          tmp[row + x] = sum * inv;
+          sum += h[row + x + r + 1]! - h[row]!;
         }
-        return to;
-      };
-      return pass(pass(source, W, H, 1, W), H, W, W, 1);
+        for (let x = r; x < wEnd; x++) {
+          tmp[row + x] = sum * inv;
+          sum += h[row + x + r + 1]! - h[row + x - r]!;
+        }
+        const last = h[row + W - 1]!;
+        for (let x = wEnd; x < W; x++) {
+          tmp[row + x] = sum * inv;
+          sum += last - h[row + x - r]!;
+        }
+      }
+      const hEnd = H - 1 - r;
+      for (let x = 0; x < W; x++) {
+        let sum = tmp[x]! * (r + 1);
+        for (let y = 1; y <= r; y++) sum += tmp[y * W + x]!;
+        for (let y = 0; y < r; y++) {
+          mean[y * W + x] = sum * inv;
+          sum += tmp[(y + r + 1) * W + x]! - tmp[x]!;
+        }
+        for (let y = r; y < hEnd; y++) {
+          mean[y * W + x] = sum * inv;
+          sum += tmp[(y + r + 1) * W + x]! - tmp[(y - r) * W + x]!;
+        }
+        const last = tmp[(H - 1) * W + x]!;
+        for (let y = hEnd; y < H; y++) {
+          mean[y * W + x] = sum * inv;
+          sum += last - tmp[(y - r) * W + x]!;
+        }
+      }
     };
     for (const [r, strength] of [[1, 0.9], [3, 0.42], [8, 0.13]] as const) {
-      const mean = blur(from, r);
-      for (let k = 0; k < out.length; k++) out[k] = out[k]! * (1 - Math.min(0.5, Math.max(-0.12, (mean[k]! - h[k]!) * strength)));
-      from = h;
+      blur(r);
+      for (let k = 0; k < len; k++) {
+        let d = (mean[k]! - h[k]!) * strength;
+        if (d > 0.5) d = 0.5;
+        else if (d < -0.12) d = -0.12;
+        out[k] = out[k]! * (1 - d);
+      }
     }
-    for (let k = 0; k < out.length; k++) out[k] = Math.min(1, Math.max(0, out[k]! * 0.86));
+    for (let k = 0; k < len; k++) {
+      const v = out[k]! * 0.86;
+      out[k] = v < 0 ? 0 : v > 1 ? 1 : v;
+    }
     return out;
   }
 

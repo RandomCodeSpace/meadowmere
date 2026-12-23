@@ -1498,6 +1498,7 @@ export class GameRenderer {
     this.renderer = new THREE.WebGLRenderer({
       canvas, antialias: (window.devicePixelRatio || 1) < 2.5, powerPreference: 'high-performance', alpha: false,
     });
+    if (import.meta.env.PROD) this.renderer.debug.checkShaderErrors = false;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
     this.scene.matrixWorldAutoUpdate = false;
@@ -1889,7 +1890,7 @@ export class GameRenderer {
     // The place of a Great Work before its first step: from then on it is drawn apart (see greatworkview.ts).
     if (isGreatWork(kind)) return 'construction_site';
     const look = lookModel(kind, era, hash2(x, y, seed + 461));
-    return look ? this.models.resolve(look) : modelFor(kind, x, y, seed);
+    return this.models.resolve(look ?? modelFor(kind, x, y, seed));
   }
 
   private pool(key: string): ModelPool {

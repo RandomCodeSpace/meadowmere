@@ -514,13 +514,14 @@ export class Border {
     const positions: number[] = [];
     const normals: number[] = [];
     const index: number[] = [];
-    const slots = new Map<number, number>();
+    const gw = x1 - x0 + 1;
+    const slots = new Int32Array(gw * (z1 - z0 + 1)).fill(-1);
     const corner = (x: number, z: number): number => {
-      const id = (z + 200) * 1000 + x + 200;
-      let at = slots.get(id);
-      if (at !== undefined) return at;
+      const id = (z - z0) * gw + (x - x0);
+      let at = slots[id]!;
+      if (at >= 0) return at;
       at = positions.length / 3;
-      slots.set(id, at);
+      slots[id] = at;
       const h = terrain.heightAt(x, z);
       const dx = (terrain.heightAt(x + 0.5, z) - terrain.heightAt(x - 0.5, z));
       const dz = (terrain.heightAt(x, z + 0.5) - terrain.heightAt(x, z - 0.5));

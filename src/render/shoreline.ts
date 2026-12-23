@@ -28,54 +28,138 @@ const H = (MAP_H + 2 * MARGIN) * RES;
 
 /** A box blur of radius `r`, across then down, into `out` by way of `tmp`. */
 function blur(from: Float32Array, out: Float32Array, tmp: Float32Array, r: number): void {
-  const n = 2 * r + 1;
+  const inv = 1 / (2 * r + 1);
+  const wEnd = W - 1 - r;
   for (let y = 0; y < H; y++) {
-    let sum = 0;
     const row = y * W;
-    for (let x = -r; x <= r; x++) sum += from[row + Math.max(0, x)]!;
-    for (let x = 0; x < W; x++) {
-      tmp[row + x] = sum / n;
-      sum += from[row + Math.min(W - 1, x + r + 1)]! - from[row + Math.max(0, x - r)]!;
+    let sum = from[row]! * (r + 1);
+    for (let x = 1; x <= r; x++) sum += from[row + x]!;
+    for (let x = 0; x < r; x++) {
+      tmp[row + x] = sum * inv;
+      sum += from[row + x + r + 1]! - from[row]!;
+    }
+    for (let x = r; x < wEnd; x++) {
+      tmp[row + x] = sum * inv;
+      sum += from[row + x + r + 1]! - from[row + x - r]!;
+    }
+    const last = from[row + W - 1]!;
+    for (let x = wEnd; x < W; x++) {
+      tmp[row + x] = sum * inv;
+      sum += last - from[row + x - r]!;
     }
   }
+  const hEnd = H - 1 - r;
   for (let x = 0; x < W; x++) {
-    let sum = 0;
-    for (let y = -r; y <= r; y++) sum += tmp[Math.max(0, y) * W + x]!;
-    for (let y = 0; y < H; y++) {
-      out[y * W + x] = sum / n;
-      sum += tmp[Math.min(H - 1, y + r + 1) * W + x]! - tmp[Math.max(0, y - r) * W + x]!;
+    let sum = tmp[x]! * (r + 1);
+    for (let y = 1; y <= r; y++) sum += tmp[y * W + x]!;
+    for (let y = 0; y < r; y++) {
+      out[y * W + x] = sum * inv;
+      sum += tmp[(y + r + 1) * W + x]! - tmp[x]!;
+    }
+    for (let y = r; y < hEnd; y++) {
+      out[y * W + x] = sum * inv;
+      sum += tmp[(y + r + 1) * W + x]! - tmp[(y - r) * W + x]!;
+    }
+    const last = tmp[(H - 1) * W + x]!;
+    for (let y = hEnd; y < H; y++) {
+      out[y * W + x] = sum * inv;
+      sum += last - tmp[(y - r) * W + x]!;
     }
   }
 }
 
-/** Distance of every sample to the nearest one where `inside` is not set, in samples, by two sweeps. */
-function reach(inside: (k: number) => boolean): Float32Array {
-  const d = new Float32Array(W * H);
-  for (let k = 0; k < d.length; k++) d[k] = inside(k) ? 9999 : 0;
-  const D = Math.SQRT2;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const k = y * W + x;
-    if (d[k] === 0) continue;
-    let v = d[k]!;
-    if (x > 0) v = Math.min(v, d[k - 1]! + 1);
-    if (y > 0) {
-      v = Math.min(v, d[k - W]! + 1);
-      if (x > 0) v = Math.min(v, d[k - W - 1]! + D);
-      if (x < W - 1) v = Math.min(v, d[k - W + 1]! + D);
-    }
-    d[k] = v;
+/** Distance of every sample to the nearest one where the threshold test fails, in samples, by two sweeps. */
+function reach(sea: Float32Array, below: boolean): Float32Array {
+  const len = W * H;
+  const d = new Float32Array(len);
+  if (below) {
+    for (let k = 0; k < len; k++) d[k] = sea[k]! < 0.5 ? 9999 : 0;
+  } else {
+    for (let k = 0; k < len; k++) d[k] = sea[k]! >= 0.5 ? 9999 : 0;
   }
-  for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) {
-    const k = y * W + x;
-    if (d[k] === 0) continue;
-    let v = d[k]!;
-    if (x < W - 1) v = Math.min(v, d[k + 1]! + 1);
-    if (y < H - 1) {
-      v = Math.min(v, d[k + W]! + 1);
-      if (x < W - 1) v = Math.min(v, d[k + W + 1]! + D);
-      if (x > 0) v = Math.min(v, d[k + W - 1]! + D);
+  const D = Math.SQRT2;
+  // Row 0
+  for (let x = 1; x < W; x++) {
+    if (d[x] !== 0) {
+      const v = d[x - 1]! + 1;
+      if (v < d[x]!) d[x] = v;
     }
-    d[k] = v;
+  }
+  // Rows 1..H-1
+  for (let y = 1; y < H; y++) {
+    const row = y * W;
+    const prev = row - W;
+    // x = 0
+    if (d[row] !== 0) {
+      let v = d[row]!;
+      const up = d[prev]! + 1; if (up < v) v = up;
+      const ur = d[prev + 1]! + D; if (ur < v) v = ur;
+      d[row] = v;
+    }
+    // Interior x = 1..W-2
+    for (let x = 1; x < W - 1; x++) {
+      const k = row + x;
+      let v = d[k]!;
+      if (v === 0) continue;
+      const l = d[k - 1]! + 1; if (l < v) v = l;
+      const pk = prev + x;
+      const u = d[pk]! + 1; if (u < v) v = u;
+      const ul = d[pk - 1]! + D; if (ul < v) v = ul;
+      const ur = d[pk + 1]! + D; if (ur < v) v = ur;
+      d[k] = v;
+    }
+    // x = W - 1
+    const last = row + W - 1;
+    if (d[last] !== 0) {
+      let v = d[last]!;
+      const l = d[last - 1]! + 1; if (l < v) v = l;
+      const pk = prev + W - 1;
+      const u = d[pk]! + 1; if (u < v) v = u;
+      const ul = d[pk - 1]! + D; if (ul < v) v = ul;
+      d[last] = v;
+    }
+  }
+  // Backward sweep: Row H-1
+  const lastRow = (H - 1) * W;
+  for (let x = W - 2; x >= 0; x--) {
+    const k = lastRow + x;
+    if (d[k] !== 0) {
+      const v = d[k + 1]! + 1;
+      if (v < d[k]!) d[k] = v;
+    }
+  }
+  // Rows H-2..0
+  for (let y = H - 2; y >= 0; y--) {
+    const row = y * W;
+    const next = row + W;
+    // x = W - 1
+    const last = row + W - 1;
+    if (d[last] !== 0) {
+      let v = d[last]!;
+      const dn = d[next + W - 1]! + 1; if (dn < v) v = dn;
+      const dl = d[next + W - 2]! + D; if (dl < v) v = dl;
+      d[last] = v;
+    }
+    // Interior x = W-2..1
+    for (let x = W - 2; x >= 1; x--) {
+      const k = row + x;
+      let v = d[k]!;
+      if (v === 0) continue;
+      const r = d[k + 1]! + 1; if (r < v) v = r;
+      const nk = next + x;
+      const dn = d[nk]! + 1; if (dn < v) v = dn;
+      const dr = d[nk + 1]! + D; if (dr < v) v = dr;
+      const dl = d[nk - 1]! + D; if (dl < v) v = dl;
+      d[k] = v;
+    }
+    // x = 0
+    if (d[row] !== 0) {
+      let v = d[row]!;
+      const r = d[row + 1]! + 1; if (r < v) v = r;
+      const dn = d[next]! + 1; if (dn < v) v = dn;
+      const dr = d[next + 1]! + D; if (dr < v) v = dr;
+      d[row] = v;
+    }
   }
   return d;
 }
@@ -99,8 +183,8 @@ export class Shoreline {
     const tmp = new Float32Array(W * H);
     blur(sea, soft, tmp, 2);
     blur(soft, sea, tmp, 2);
-    const land = reach((k) => sea[k]! < 0.5);
-    const water = reach((k) => sea[k]! >= 0.5);
+    const land = reach(sea, true);
+    const water = reach(sea, false);
     for (let k = 0; k < soft.length; k++) soft[k] = (land[k]! - water[k]! + (land[k]! > 0 ? -0.5 : 0.5)) / RES;
     this.field = new Float32Array(W * H);
     blur(soft, this.field, tmp, 1);

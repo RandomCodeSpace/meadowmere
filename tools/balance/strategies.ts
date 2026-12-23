@@ -27,7 +27,7 @@ import {
   placeBuilding, placementError, plantCrop, plotsBought, plotsOwned, produceReady, removeBuilding,
   tileIndex, townHall, upgradeBuilding, upgradeError, upgradePrice,
   type Building, type GameState, type Order,
-  canLendHand, defNow, lendHand,
+  atBuildLimit, canLendHand, defNow, lendHand,
 } from '../../src/sim/state';
 import {
   canFill, caravanHere, fillOrder, merchantHere, swapError, swapWithMerchant,
@@ -1367,6 +1367,12 @@ function groupAction(ctx: ActionCtx, groups: readonly GroupState[]): boolean {
   return false;
 }
 
+/** The home that a goal of so many villagers still needs once nearly all beds are taken; null when it needs none. From the Town on homes are bought for their worth, as in every measure so far. */
+function goalHome(state: GameState): BuildingDef | null {
+  const people = Number(/^pop(\d+)$/.exec(currentQuest(state)?.quest.id ?? '')?.[1] ?? 0);
+  return state.era < 2 && state.housing < people && state.population >= state.housing - 1 && !atBuildLimit(state, 'cottage') ? defNow(state, 'cottage') : null;
+}
+
 /** The coins put by for the active goal: the building it names, or the skill, or the school that skill needs. */
 function goalReserve(state: GameState, spec: StrategySpec): number {
   if (spec.followQuests === false) return 0;
@@ -1376,6 +1382,14 @@ function goalReserve(state: GameState, spec: StrategySpec): number {
     const def = defNow(state, kind);
     const missing = kind === 'canal' ? filledCanalCount(state) === 0 : countBaseKind(state, kind) === 0;
     if (missing && state.level >= def.level && state.era >= (def.era ?? 0)) reserve = def.cost;
+  }
+  reserve = Math.max(reserve, goalHome(state)?.cost ?? 0);
+  // One building to improve: the cheapest of its kind.
+  const improve = currentQuest(state)?.quest.improve;
+  if (improve && spec.upgradeBuildings !== false) {
+    const prices = state.buildings.filter((b) => isKind(b.kind, improve) && !b.improvement && !b.construction && BUILDINGS[b.kind].upgradeTo)
+      .map((b) => upgradePrice(state, b.kind)!);
+    if (prices.length) reserve = Math.max(reserve, Math.min(...prices));
   }
   // A goal of a whole group: the next of its buildings, the cheapest first.
   const group = currentQuest(state)?.quest.group;
@@ -1399,12 +1413,14 @@ function questBuildAction(ctx: ActionCtx): boolean {
   if (cq.quest.id === 'canal' || cq.quest.building === 'canal') return canalAction(ctx);
   const text = cq.quest.text.toLowerCase();
 
-  if (text.includes('upgrade') && spec.upgradeBuildings !== false) {
-    for (const h of getHomes(state)) {
-      if (upgradeError(state, h) === null) {
-        if (executeUpgrade(ctx, h)) return true;
-      }
-    }
+  const home = goalHome(state);
+  if (home && state.coins >= home.cost && (hasMaterials(state, home) || trySupplyMaterials(ctx, materialCostsOf(home))) && tryBuildHome(state, home, spec.buildWater !== false)) {
+    ctx.totalActions++;
+    return true;
+  }
+  const { improve } = cq.quest;
+  if (improve && spec.upgradeBuildings !== false) {
+    for (const b of state.buildings) if (isKind(b.kind, improve) && upgradeError(state, b) === null && executeUpgrade(ctx, b)) return true;
   }
 
   // Prefer the structured `Quest.building` field so wording changes never break the bot.
@@ -1837,7 +1853,7 @@ function takeOneAction(ctx: ActionCtx): boolean {
       homesFilledAndHappy: allHomesSatisfied && homes.length >= 2,
       wantMoreStorage: foodStorageTight || goodsTight,
       wantMoreJobs: wantMoreJobs || state.jobs < state.housing + 2,
-      upgradeQuestActive: cq?.quest.text.toLowerCase().includes('upgrade') ?? false,
+      upgradeQuestActive: cq?.quest.id === 'home2',
       allowPrestige: homes.length >= 2 && state.happiness >= 70,
     });
     if (upg && executeUpgrade(ctx, upg.building)) return true;
@@ -2129,6 +2145,7 @@ export function runStrategy(
 
   const stallTracker = new GoalStallTracker(spec.stallSeconds ?? DEFAULT_STALL_SECONDS);
   const happinessTracker = new HappinessTracker();
+  const goalStood: Record<string, number> = {};
 
   const minActionGap = 60 / Math.max(1, session.actionsPerMinute);
   let activeTime = 0;
@@ -2214,6 +2231,8 @@ export function runStrategy(
       trackActs(acts, state, dt, income, was, era);
       trackAge(ages, state, dt, income, tapped, drainMarks(state, wall(), activeTime, seenLevels, levelTimes, cameUp, questTimes, ctx.trade));
       stallTracker.update(state, activeTime);
+      const goalUp = currentQuest(state)?.quest.id;
+      if (goalUp) goalStood[goalUp] = (goalStood[goalUp] ?? 0) + dt;
 
       if (wall() + 1e-9 >= nextSnapshot) {
         snapshots.push(recordSnapshot(state, wall(), activeTime));
@@ -2305,6 +2324,7 @@ export function runStrategy(
     acts,
     totalAutomated: state.automated,
     goalStalls: stallTracker.stalls,
+    goalStood,
     totalStallActiveSeconds,
     totalStallWallSeconds,
     snapshots,

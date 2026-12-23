@@ -409,6 +409,13 @@ const CHUNKS_X = (FIELD_W - 1) / CHUNK_SIZE;
 const CHUNKS_Y = (FIELD_H - 1) / CHUNK_SIZE;
 const CHUNK_COUNT = CHUNKS_X * CHUNKS_Y;
 const MAX_WATER_TILES = (FIELD_W - 1) * (FIELD_H - 1);
+const FRESHEN_WEIGHTS = (() => {
+  const R = 7;
+  const out = new Float32Array((2 * R) * (2 * R));
+  let k = 0;
+  for (let dy = -R; dy < R; dy++) for (let dx = -R; dx < R; dx++) out[k++] = 1 / (4 + dx * dx + dy * dy);
+  return out;
+})();
 
 /**
  * The surface of every pond and the river: one mesh over the water tiles, one
@@ -537,7 +544,6 @@ export class Water {
     const clampTile = (x: number, y: number): number =>
       Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x));
     const wet = (x: number, y: number): number => this.wetMap[clampTile(x, y)]!;
-    const post = (x: number, y: number): number => this.postsMap[clampTile(x, y)]! & 1;
     const tree = (x: number, y: number): boolean => (this.postsMap[clampTile(x, y)]! & TREE_ROOTS) !== 0;
 
     // The sea and the scenery only change on village load. Edits to canals still update just nearby chunks.
@@ -580,19 +586,47 @@ export class Water {
       const cj0 = Math.max(0, minY - 3);
       const cj1 = Math.min(FIELD_H - 1, maxY + 4);
       const data = this.fieldData;
+      const wetMap = this.wetMap;
+      const riverMap = this.riverMap;
+      const postsMap = this.postsMap;
+      // 2D prefix sum over wetMap (padded by 3 tiles on each side via clamped reads)
+      // computes the exact 6×6 depth sum `wide` in O(1) instead of 36 closure calls per corner.
+      const padW = w + 6;
+      const padH = h + 6;
+      const psStride = padW + 1;
+      const wetPS = this.wetPrefix ?? (this.wetPrefix = new Int32Array((padW + 1) * (padH + 1)));
+      for (let py = 0; py < padH; py++) {
+        const sy = py < 3 ? 0 : py >= h + 3 ? h - 1 : py - 3;
+        const srcRow = sy * w;
+        const dstRow = (py + 1) * psStride;
+        const prevRow = py * psStride;
+        let rowSum = 0;
+        for (let px = 0; px < padW; px++) {
+          const sx = px < 3 ? 0 : px >= w + 3 ? w - 1 : px - 3;
+          rowSum += wetMap[srcRow + sx]!;
+          wetPS[dstRow + px + 1] = wetPS[prevRow + px + 1]! + rowSum;
+        }
+      }
       for (let j = cj0; j <= cj1; j++) {
+        const y0 = j > 0 ? j - 1 : 0;
+        const y1 = j < h ? j : h - 1;
+        const r0 = y0 * w;
+        const r1 = y1 * w;
+        const psTop = j * psStride;
+        const psBot = (j + 6) * psStride;
+        const fieldRow = j * FIELD_W;
         for (let i = ci0; i <= ci1; i++) {
-          let wide = 0;
-          for (let dy = -3; dy < 3; dy++) {
-            for (let dx = -3; dx < 3; dx++) wide += wet(i + dx, j + dy);
-          }
-          const stands = post(i - 1, j - 1) + post(i, j - 1) + post(i - 1, j) + post(i, j);
-          const flowing = this.riverMap[clampTile(i - 1, j - 1)]! | this.riverMap[clampTile(i, j - 1)]! | this.riverMap[clampTile(i - 1, j)]! | this.riverMap[clampTile(i, j)]!;
-          const o = (j * FIELD_W + i) * 4;
+          const wide = wetPS[psBot + i + 6]! - wetPS[psTop + i + 6]! - wetPS[psBot + i]! + wetPS[psTop + i]!;
+          const x0 = i > 0 ? i - 1 : 0;
+          const x1 = i < w ? i : w - 1;
+          const k00 = r0 + x0, k10 = r0 + x1, k01 = r1 + x0, k11 = r1 + x1;
+          const stands = (postsMap[k00]! & 1) + (postsMap[k10]! & 1) + (postsMap[k01]! & 1) + (postsMap[k11]! & 1);
+          const flowing = riverMap[k00]! | riverMap[k10]! | riverMap[k01]! | riverMap[k11]!;
+          const o = (fieldRow + i) * 4;
           let share = bankShare(i, j, wet, tree);
           // The sea ends where its shore is drawn: one curve, not the tiles' own edge. Ponds and rivers keep theirs.
-          if (this.hasSea && this.shoreAt[j * FIELD_W + i]! < 3) {
-            const drawn = Math.min(1, Math.max(0, 0.5 - this.shoreAt[j * FIELD_W + i]! * 0.5));
+          if (this.hasSea && this.shoreAt[fieldRow + i]! < 3) {
+            const drawn = Math.min(1, Math.max(0, 0.5 - this.shoreAt[fieldRow + i]! * 0.5));
             share = this.nearSea(i, j) ? drawn : Math.max(share, drawn);
           }
           data[o] = Math.round(share * 255);
@@ -659,29 +693,60 @@ export class Water {
     this.sea.needsUpdate = true;
   }
 
+  private wetPrefix: Int32Array | null = null;
+  private freshPrefix: Int32Array | null = null;
+
   /** Where a brook or the river comes in, its water turns to sea over a few tiles, not at the edge of one. */
   private freshen(): void {
     const w = FIELD_W - 1;
     const h = FIELD_H - 1;
     const R = 7;
+    const wetMap = this.wetMap;
+    const seaTiles = this.seaTiles;
+    const psW = w + 1;
+    const freshPS = this.freshPrefix ?? (this.freshPrefix = new Int32Array(psW * (h + 1)));
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      const dst = (y + 1) * psW;
+      const prev = y * psW;
+      let s = 0;
+      for (let x = 0; x < w; x++) {
+        if (wetMap[row + x] && !seaTiles[row + x]) s++;
+        freshPS[dst + x + 1] = freshPS[prev + x + 1]! + s;
+      }
+    }
+    const weights = FRESHEN_WEIGHTS;
+    const shoreAt = this.shoreAt;
+    const seaData = this.seaData;
     for (let j = R; j < FIELD_H - R; j++) {
+      const jy0 = j - R;
+      const jy1 = Math.min(h, j + R);
+      const psTop = jy0 * psW;
+      const psBot = jy1 * psW;
+      const fRow = j * FIELD_W;
       for (let i = R; i < FIELD_W - R; i++) {
-        if (this.shoreAt[j * FIELD_W + i]! > 9 || this.shoreAt[j * FIELD_W + i]! < -7) continue;
+        const sh = shoreAt[fRow + i]!;
+        if (sh > 9 || sh < -7) continue;
+        const ix0 = i - R;
+        const ix1 = Math.min(w, i + R);
+        // O(1) prefix-sum check: skip the 14×14 kernel completely when no fresh water lies within R tiles.
+        if (freshPS[psBot + ix1]! - freshPS[psTop + ix1]! - freshPS[psBot + ix0]! + freshPS[psTop + ix0]! === 0) continue;
         let fresh = 0;
         let sea = 0;
+        let wi = 0;
         for (let dy = -R; dy < R; dy++) {
+          const row = Math.min(h - 1, j + dy) * w;
           for (let dx = -R; dx < R; dx++) {
-            const k = Math.min(h - 1, j + dy) * w + Math.min(w - 1, i + dx);
-            // Nearer water counts for more.
-            const near = 1 / (4 + dx * dx + dy * dy);
-            if (this.seaTiles[k]) sea += near;
-            else if (this.wetMap[k]) fresh += near;
+            const k = row + Math.min(w - 1, i + dx);
+            const near = weights[wi++]!;
+            if (seaTiles[k]) sea += near;
+            else if (wetMap[k]) fresh += near;
           }
         }
         if (fresh === 0) continue;
-        const o = (j * FIELD_W + i) * 4 + 3;
+        const o = (fRow + i) * 4 + 3;
         const t = Math.min(1, Math.max(0, (sea / (sea + fresh) - 0.1) / 0.75));
-        this.seaData[o] = Math.round(this.seaData[o]! * t * t * (3 - 2 * t));
+        seaData[o] = Math.round(seaData[o]! * t * t * (3 - 2 * t));
       }
     }
     this.sea.needsUpdate = true;

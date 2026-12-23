@@ -13,6 +13,8 @@ import { centreOf, type GameState } from './state';
 
 export type SiteKind = LandmarkKind | GreatWorkKind;
 export const isWork = (kind: SiteKind): kind is GreatWorkKind => Object.hasOwn(GREAT_WORKS, kind);
+/** What is told when a step of a landmark is done. */
+export const STEP_WORDS: readonly string[] = ['is cleared', 'is taking shape', 'stands again'];
 
 export interface Site {
   kind: SiteKind;

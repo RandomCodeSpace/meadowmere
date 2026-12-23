@@ -33,14 +33,41 @@ function dice(seed: number): () => number {
 /** Adds one octave of soft noise that tiles: `cx` by `cy` cells across the texture. */
 function octave(out: Float32Array, cx: number, cy: number, weight: number, random: () => number, ridge = false, SIZE = GRAIN): void {
   const lattice = Float32Array.from({ length: cx * cy }, random);
+  const x0Tab = new Int32Array(SIZE);
+  const x1Tab = new Int32Array(SIZE);
+  const sxTab = new Float32Array(SIZE);
+  const invSizeX = cx / SIZE;
+  const invSizeY = cy / SIZE;
+  for (let x = 0; x < SIZE; x++) {
+    const fx = x * invSizeX;
+    const x0 = Math.floor(fx);
+    const tx = fx - x0;
+    x0Tab[x] = x0;
+    x1Tab[x] = x0 + 1 === cx ? 0 : x0 + 1;
+    sxTab[x] = tx * tx * (3 - 2 * tx);
+  }
   for (let y = 0; y < SIZE; y++) {
-    const fy = (y / SIZE) * cy, y0 = Math.floor(fy), ty = fy - y0, sy = ty * ty * (3 - 2 * ty), r0 = y0 * cx, r1 = ((y0 + 1) % cy) * cx;
-    for (let x = 0; x < SIZE; x++) {
-      const fx = (x / SIZE) * cx, x0 = Math.floor(fx), tx = fx - x0, sx = tx * tx * (3 - 2 * tx), x1 = (x0 + 1) % cx;
-      const a = lattice[r0 + x0]!, b = lattice[r0 + x1]!, c = lattice[r1 + x0]!, d = lattice[r1 + x1]!;
-      let v = a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
-      if (ridge) v = 1 - Math.abs(v * 2 - 1);
-      out[y * SIZE + x]! += v * weight;
+    const fy = y * invSizeY;
+    const y0 = Math.floor(fy);
+    const ty = fy - y0;
+    const sy = ty * ty * (3 - 2 * ty);
+    const r0 = y0 * cx;
+    const r1 = (y0 + 1 === cy ? 0 : y0 + 1) * cx;
+    const rowOut = y * SIZE;
+    if (ridge) {
+      for (let x = 0; x < SIZE; x++) {
+        const x0 = x0Tab[x]!, x1 = x1Tab[x]!, sx = sxTab[x]!;
+        const a = lattice[r0 + x0]!, b = lattice[r0 + x1]!, c = lattice[r1 + x0]!, d = lattice[r1 + x1]!;
+        const v = 1 - Math.abs((a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy) * 2 - 1);
+        out[rowOut + x]! += v * weight;
+      }
+    } else {
+      for (let x = 0; x < SIZE; x++) {
+        const x0 = x0Tab[x]!, x1 = x1Tab[x]!, sx = sxTab[x]!;
+        const a = lattice[r0 + x0]!, b = lattice[r0 + x1]!, c = lattice[r1 + x0]!, d = lattice[r1 + x1]!;
+        const v = a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+        out[rowOut + x]! += v * weight;
+      }
     }
   }
 }
@@ -51,46 +78,80 @@ function blocks(out: Float32Array, cx: number, cy: number, weight: number, rando
   const px = Float32Array.from({ length: n }, random);
   const py = Float32Array.from({ length: n }, random);
   const shade = Float32Array.from({ length: n }, () => random() - 0.5);
+  const fxTab = new Float32Array(GRAIN);
+  const i0Tab = new Int32Array(GRAIN);
+  const im1Tab = new Int32Array(GRAIN);
+  const ip1Tab = new Int32Array(GRAIN);
+  for (let x = 0; x < GRAIN; x++) {
+    const fx = (x / GRAIN) * cx;
+    const i0 = Math.floor(fx);
+    fxTab[x] = fx;
+    i0Tab[x] = i0;
+    im1Tab[x] = i0 === 0 ? cx - 1 : i0 - 1;
+    ip1Tab[x] = i0 + 1 === cx ? 0 : i0 + 1;
+  }
+  const rows = new Int32Array(3);
+  const jVals = new Int32Array(3);
   for (let y = 0; y < GRAIN; y++) {
     const fy = (y / GRAIN) * cy;
     const j0 = Math.floor(fy);
+    rows[0] = (j0 === 0 ? cy - 1 : j0 - 1) * cx;
+    rows[1] = j0 * cx;
+    rows[2] = (j0 + 1 === cy ? 0 : j0 + 1) * cx;
+    jVals[0] = j0 - 1;
+    jVals[1] = j0;
+    jVals[2] = j0 + 1;
+    const rowOut = y * GRAIN;
     for (let x = 0; x < GRAIN; x++) {
-      const fx = (x / GRAIN) * cx;
-      const i0 = Math.floor(fx);
+      const fx = fxTab[x]!;
+      const i0 = i0Tab[x]!;
+      const c0 = im1Tab[x]!, c1 = i0, c2 = ip1Tab[x]!;
+      const ix0 = i0 - 1, ix1 = i0, ix2 = i0 + 1;
       let first = 9;
       let second = 9;
       let own = 0;
       let rise = 0;
-      for (let j = j0 - 1; j <= j0 + 1; j++) {
-        const row = ((j + cy) % cy) * cx;
-        for (let i = i0 - 1; i <= i0 + 1; i++) {
-          const k = row + ((i + cx) % cx);
-          const dx = i + px[k]! - fx;
-          const dy = j + py[k]! - fy;
-          const d = dx * dx + dy * dy;
-          if (d < first) {
-            second = first;
-            first = d;
-            own = k;
-            rise = dy;
-          } else if (d < second) second = d;
-        }
+      for (let r = 0; r < 3; r++) {
+        const row = rows[r]!;
+        const j = jVals[r]!;
+        // Unrolled 3-column check
+        let k = row + c0;
+        let dx = ix0 + px[k]! - fx, dy = j + py[k]! - fy, d = dx * dx + dy * dy;
+        if (d < first) { second = first; first = d; own = k; rise = dy; } else if (d < second) second = d;
+        k = row + c1;
+        dx = ix1 + px[k]! - fx; dy = j + py[k]! - fy; d = dx * dx + dy * dy;
+        if (d < first) { second = first; first = d; own = k; rise = dy; } else if (d < second) second = d;
+        k = row + c2;
+        dx = ix2 + px[k]! - fx; dy = j + py[k]! - fy; d = dx * dx + dy * dy;
+        if (d < first) { second = first; first = d; own = k; rise = dy; } else if (d < second) second = d;
       }
-      const gap = Math.sqrt(second) - Math.sqrt(first);
-      out[y * GRAIN + x]! += weight * (shade[own]! - rise * 0.35 - (gap < 0.13 ? (0.13 - gap) * 6 : 0));
+      // Since first <= 2 in a 3×3 unit-cell lattice, sqrt(second) - sqrt(first) < 0.13 requires second - first < 0.39.
+      let crack = 0;
+      if (second - first < 0.39) {
+        const gap = Math.sqrt(second) - Math.sqrt(first);
+        if (gap < 0.13) crack = (0.13 - gap) * 6;
+      }
+      out[rowOut + x]! += weight * (shade[own]! - rise * 0.35 - crack);
     }
   }
 }
 
 /** Stretches a layer to a mean of 0.5 and an even spread, as bytes into channel `c`. */
 function settle(layer: Float32Array, data: Uint8Array, c: number, spread: number): void {
+  const len = layer.length;
   let mean = 0;
-  for (const v of layer) mean += v;
-  mean /= layer.length;
+  for (let i = 0; i < len; i++) mean += layer[i]!;
+  mean /= len;
   let dev = 0;
-  for (const v of layer) dev += (v - mean) ** 2;
-  const k = spread / Math.sqrt(dev / layer.length);
-  for (let i = 0; i < layer.length; i++) data[i * 4 + c] = Math.min(255, Math.max(0, Math.round((0.5 + (layer[i]! - mean) * k) * 255)));
+  for (let i = 0; i < len; i++) {
+    const diff = layer[i]! - mean;
+    dev += diff * diff;
+  }
+  const k = spread / Math.sqrt(dev / len);
+  for (let i = 0; i < len; i++) {
+    const v = Math.round((0.5 + (layer[i]! - mean) * k) * 255);
+    data[i * 4 + c] = v < 0 ? 0 : v > 255 ? 255 : v;
+  }
 }
 
 /** The grain of grass, earth, rock and sand. */

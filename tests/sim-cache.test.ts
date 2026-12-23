@@ -7,6 +7,7 @@ import {
 } from '../src/sim/defs';
 import { applyLayout, fixedBy, startEdit } from '../src/sim/arrange';
 import { VISITABLE } from '../src/sim/citizens';
+import { NO_SEA, SEA_VERSION, coastAt, coastRow, coastRows, mouthRiverTile, riverAt, seaAt, type CoastVillage } from '../src/sim/coast';
 import { eraOfHall, leftBehind } from '../src/sim/eras';
 import { bestSchool, comfortMore, learn, reachMore, storeMore } from '../src/sim/research';
 import { deserialize, serialize } from '../src/sim/save';
@@ -399,5 +400,30 @@ describe('sim derived caches', () => {
       expect(a.buildings.length).toBeGreaterThan(1000);
       expect(a.population).toBeGreaterThan(0);
     }
+  });
+
+  it('keeps coast and river row caches consistent across seeds, water versions, and headlands', () => {
+    const villages: CoastVillage[] = [
+      { seed: 101, waterVersion: SEA_VERSION, headlands: 0 },
+      { seed: 202, waterVersion: SEA_VERSION, headlands: 0 },
+      { seed: 303, waterVersion: 2, headlands: 0 },
+      { seed: 303, waterVersion: 2, headlands: 0x55 },
+      { seed: 404, waterVersion: 2, headlands: NO_SEA },
+      { seed: 505, waterVersion: SEA_VERSION, headlands: 0 },
+    ];
+    // First pass populates caches; second pass interleaves villages and checks exact repeatability.
+    const snap = (v: CoastVillage): number[] => {
+      const out: number[] = [...coastRows(v)];
+      for (let y = -70; y <= 170; y += 7) {
+        out.push(coastAt(v, y), coastRow(y, v.seed));
+        for (const x of [60, 75, 85, 92, 95]) {
+          out.push(seaAt(v, x, y) ? 1 : 0, riverAt(v, x, y) ? 1 : 0, mouthRiverTile(x, y, v.seed) ? 1 : 0);
+        }
+      }
+      return out;
+    };
+    const first = villages.map(snap);
+    const second = villages.slice().reverse().map(snap).reverse();
+    expect(second).toEqual(first);
   });
 });

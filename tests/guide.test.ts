@@ -2,10 +2,10 @@
 // Pure rules over the game state; what it looks like is checked in tests/e2e.
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, CROPS, CROP_ORDER, ERAS, FISH_ORDER, LANDMARKS, LANDMARK_KINDS, MAP_W, REQUEST_NEAR, RESOURCE_INFO, TECHS, TECH_ORDER, type BuildingKind } from '../src/sim/defs';
+import { BUILDINGS, CROPS, CROP_ORDER, ERAS, FISH_ORDER, LANDMARKS, LANDMARK_KINDS, MAP_W, PLOT_COUNT, REQUEST_NEAR, RESOURCE_INFO, TECHS, TECH_ORDER, type BuildingKind } from '../src/sim/defs';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
 import {
-  TOWNHALL_X, TOWNHALL_Y, defNow, landError, landPrice, limitOf, markCanal, newGame, placeBuilding, plotIndex, plantCrop, refreshCapacity, improvementCost, insertBuilding, removeBuilding, xpForLevel, placementError, townHall, upgradeBuilding, waitsForRoom,
+  ROAD_Y, TOWNHALL_X, TOWNHALL_Y, defNow, landError, landPrice, limitOf, markCanal, newGame, placeBuilding, plotIndex, plotRect, plantCrop, regionAt, refreshCapacity, improvementCost, insertBuilding, removeBuilding, xpForLevel, placementError, townHall, upgradeBuilding, waitsForRoom,
   buildLimit, type Building, type GameState,
 } from '../src/sim/state';
 import { firstMaker, laterMaker, orderSource, wishHelp } from '../src/ui/play';
@@ -372,10 +372,10 @@ describe('the hand leads to the end of what can be done', () => {
   it('asks for one better cottage, not for a second while the first is being improved', () => {
     const { state, home } = village();
     place(state, 'cottage', -6, 0);
-    state.quest = QUESTS.findIndex((q) => q.id === 'upgrade');
+    state.quest = QUESTS.findIndex((q) => q.id === 'home2');
     Object.assign(state, { coins: 5000, wood: 100, stone: 100, level: 10, era: 1 });
     const step = guideStep(state, none);
-    expect(step).toMatchObject({ kind: 'tile', text: 'Tap the cottage' });
+    expect(step).toMatchObject({ kind: 'tile', text: 'Improve the Cottage' });
     expect(upgradeBuilding(state, home.id)).not.toBeNull();
     expect(guideStep(state, none)).toBeNull();
   });
@@ -414,13 +414,39 @@ describe('the hand leads to the end of what can be done', () => {
     expect(tried).toBeGreaterThan(QUESTS.length * 0.6);
   });
 
+  it('leads on to land by the road when the land in the west has no place for the caravan stop', () => {
+    const { state } = village();
+    townHall(state)!.kind = ERAS[3]!.hall;
+    state.rev++;
+    refreshCapacity(state);
+    Object.assign(state, { coins: 1e6, wood: 1e4, stone: 1e4, level: 20 });
+    // Only a corner of the west, far from the old road.
+    const corner = Array.from({ length: PLOT_COUNT }, (_, plot) => plot).filter((plot) => { const r = plotRect(plot); return r.x === 0 && regionAt(0, r.y + 6) === 'road'; }).at(-1)!;
+    expect(plotRect(corner).y).toBeGreaterThan(ROAD_Y + 6);
+    state.owned.fill(0);
+    state.owned[plotIndex(4, 4)] = 1;
+    state.owned[corner] = 1;
+    state.quest = state.goalUp = QUESTS.findIndex((q) => q.id === 'caravan');
+    // It asks for land until there is some by the road, and then builds there.
+    let bought = 0;
+    for (let ask = guideStep(state, none); ask?.kind === 'plot'; ask = guideStep(state, none)) {
+      state.owned[ask.plots[0]!] = 1;
+      expect(++bought).toBeLessThan(40);
+    }
+    expect(bought).toBeGreaterThan(0);
+    const step = guideStep(state, { ...none, tool: { type: 'build', kind: 'caravan_stop' } });
+    expect(step).toMatchObject({ kind: 'place', building: 'caravan_stop' });
+    const site = siteFor(state, step as Extract<GuideStep, { kind: 'place' }>)!;
+    expect(placementError(state, 'caravan_stop', site.x, site.y)).toBeNull();
+  });
+
   it('leads to a better home when every bed is taken and no more homes can be built', () => {
     const { state, home } = village();
     townHall(state)!.kind = ERAS[1]!.hall;
     state.rev++;
     refreshCapacity(state);
     Object.assign(state, { coins: 100_000, food: 500, wood: 100, stone: 100, level: 10, housing: 4, population: 4 });
-    state.quest = state.goalUp = QUESTS.findIndex((q) => q.id === 'pop24');
+    state.quest = state.goalUp = QUESTS.findIndex((q) => q.id === 'pop32');
     expect(guideStep(state, none)).toMatchObject({ kind: 'tool', building: 'cottage' });
     // As many homes as the age allows.
     const more = buildLimit('cottage', 1)! - 1;
@@ -878,12 +904,12 @@ describe('the hand after the first age', () => {
     lodge.batchStart = state.time;
     const id = ask(state, 'wood', 5);
     state.wood = wood - 1;
-    expect(handStep(state, none)).toBeNull();
+    expect(handStep(state, none)).not.toMatchObject({ tool: 'orders' });
     // The one the player asked to be shown can be given all the same.
     expect(handStep(state, { ...none, wish: id })).toMatchObject({ tool: 'orders' });
     // Enough for the school: the goal first, then the wish.
     state.wood = wood + 5;
-    expect(handStep(state, none)).toMatchObject({ text: 'Improve the school' });
+    expect(handStep(state, none)).toMatchObject({ text: 'Improve the School' });
     state.quest = QUESTS.findIndex((q) => q.id === 'caravan1');
     expect(handStep(state, none)).toMatchObject({ tool: 'orders' });
   });

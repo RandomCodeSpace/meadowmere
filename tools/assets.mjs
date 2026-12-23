@@ -14,7 +14,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, gzipSync, inflateSync, constants } from 'node:zlib';
 import {
-  BASE_PACK_FILE, LANDMARK_PACK_FILE, LIT_COLORS, OWN_LIGHTS, PACK_MAGIC, PACK_VERSION, SNOW_FREE_COLORS, agePackFile, allModelKeys, landmarkModelKeys,
+  BASE_PACK_FILE, FESTIVAL_PACK_FILE, LANDMARK_PACK_FILE, LIT_COLORS, OWN_LIGHTS, PACK_MAGIC, PACK_VERSION, SNOW_FREE_COLORS, agePackFile, allModelKeys, landmarkModelKeys,
   octDecode, splitModelKeys, thumbnailKeys, greatWorkModelKeys, greatWorkPackFile,
 } from '../src/render/pack.ts';
 import { GREAT_WORK_KINDS } from '../src/sim/defs.ts';
@@ -443,7 +443,7 @@ export function buildModelPack(options = {}) {
  */
 export function buildModelPacks(options = {}) {
   const parts = JSON.parse(readFileSync(PARTS_FILE, 'utf8'));
-  const { base, ages } = splitModelKeys(shippedModelKeys(parts, options.military));
+  const { base, festivals, ages } = splitModelKeys(shippedModelKeys(parts, options.military));
   const files = new Map();
   const missing = [];
   let count = 0;
@@ -457,6 +457,10 @@ export function buildModelPacks(options = {}) {
     missing.push(...pack.missing);
     count += pack.count;
   }
+  const festPack = packModelKeys(festivals, parts, options.compress);
+  files.set(FESTIVAL_PACK_FILE, { bytes: festPack.bytes, count: festPack.count });
+  missing.push(...festPack.missing);
+  count += festPack.count;
   for (const [file, keys] of [[LANDMARK_PACK_FILE, landmarkModelKeys()], ...GREAT_WORK_KINDS.map((kind) => [greatWorkPackFile(kind), greatWorkModelKeys(kind)])]) {
     const pack = packModelKeys(withParts(keys, parts), parts, options.compress);
     files.set(file, { bytes: pack.bytes, count: pack.count });
@@ -1140,7 +1144,7 @@ export function gameAssets() {
         const path = (req.url ?? '').split('?')[0];
         let body = null;
         let type = '';
-        const packMatch = /\/(models-(?:base|a[1-7]|landmarks|tower_of_light|wind_garden|sky_lift)\.bin)$/.exec(path);
+        const packMatch = /\/(models-(?:base|a[1-7]|festivals|landmarks|tower_of_light|wind_garden|sky_lift)\.bin)$/.exec(path);
         if (packMatch) {
           const p = currentPacks();
           if (p.missing.length) server.config.logger.warn(`[models] no GLB for: ${p.missing.join(', ')}`);
@@ -1161,6 +1165,15 @@ export function gameAssets() {
         res.setHeader('Cache-Control', 'no-cache');
         res.end(Buffer.from(body));
       });
+    },
+    transformIndexHtml(html) {
+      if (!isBuild) return html;
+      const b = ensureBuilt();
+      const map = { base: b.packFiles[BASE_PACK_FILE], land: b.packFiles['land.bin'] };
+      for (let age = 1; age <= 7; age++) map[age] = b.packFiles[agePackFile(age)];
+      // Start fetching land, base models and the village's current age pack in parallel with the JS bundle.
+      const script = `<script>(function(){var p=${JSON.stringify(map)},m=window.__mmPreload=Object.create(null),g=function(f){if(f&&!m[f])m[f]=fetch('./'+f).catch(function(){delete m[f];return null;});};g(p.land);g(p.base);try{var r=localStorage.getItem('meadowmere.save.v1');if(!r){g(p[1]);return;}var h=/"townhall(?:_([2-7]))?"/.exec(r);g(p[h&&h[1]?+h[1]:1]);}catch(e){g(p[1]);}})();</script>`;
+      return html.replace('</head>', `${script}\n  </head>`);
     },
     generateBundle() {
       const b = ensureBuilt();
