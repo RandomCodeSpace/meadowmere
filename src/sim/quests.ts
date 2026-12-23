@@ -31,7 +31,7 @@ export interface Quest {
   landmark?: boolean;
   /** The Great Work a goal asks for: one of the goals of `landmark`. */
   work?: GreatWorkKind;
-  /** True while the goal is still out of reach: the ones after it come up first (see `goalIndex`). */
+  /** True while the goal is still out of reach: the ones after it come up first (see `goalIndex`). Never asked once the goal is done. */
   waits?(state: GameState): boolean;
   /** Once it has come up no goal that waited comes before it: what is saved for it is not spent on another. */
   stays?: boolean;
@@ -388,6 +388,12 @@ export function questInEra(quest: number, era: number): number {
   return QUESTS.findIndex((q) => q.id === moved);
 }
 
+/** True when a goal has all it asks for. */
+function done(state: GameState, quest: Quest): boolean {
+  const [current, target] = quest.progress(state);
+  return current >= target;
+}
+
 /**
  * The goal the player is on: the first that is not paid (`state.quest`), or
  * while that one waits (`Quest.waits`) the next that does not. A goal that has
@@ -395,6 +401,7 @@ export function questInEra(quest: number, era: number): number {
  * while its workers are busy; the key skills, while the school teaches one). A goal of using a technology is never brought
  * forward past the school's, which it builds on; a second landmark never past the first.
  * One that `stays` keeps its place until it is done.
+ * One that is done never waits: it comes up to be paid.
  */
 export function goalIndex(state: GameState): number {
   const up = QUESTS[state.goalUp];
@@ -404,8 +411,8 @@ export function goalIndex(state: GameState): number {
   for (let i = state.quest; i < QUESTS.length; i++) {
     const q = QUESTS[i]!;
     if (other && q.tech) break;
-    if (state.goalsPaid.includes(q.id) || (landmark && q.landmark)) continue;
-    if (!q.waits || (state.goalUp === i && !q.steps) || !q.waits(state)) return i;
+    if (state.goalsPaid.includes(q.id) || (landmark && q.landmark && !done(state, q))) continue;
+    if (!q.waits || (state.goalUp === i && !q.steps) || !q.waits(state) || done(state, q)) return i;
     if (q.landmark) landmark = true;
     else other = true;
   }
@@ -419,23 +426,31 @@ export function currentQuest(state: GameState): { quest: Quest; current: number;
   return { quest, current, target };
 }
 
+/** Pays a goal that is done, once. */
+function pay(state: GameState, quest: Quest): void {
+  state.coins += quest.reward;
+  state.wood += quest.wood ?? 0;
+  state.goalsPaid.push(quest.id);
+  state.events.push({ type: 'quest', text: quest.text, reward: quest.reward, wood: quest.wood ?? 0 });
+  addXp(state, Math.round(quest.reward / 10));
+  if (isStar(quest.id)) refreshBonuses(state);
+}
+
 export function checkQuests(state: GameState): void {
+  // An age is paid the moment its hall stands, whatever goal is up then.
+  for (let i = state.quest; i < QUESTS.length; i++) {
+    const quest = QUESTS[i]!;
+    if (quest.era !== undefined && state.era >= quest.era && !state.goalsPaid.includes(quest.id)) pay(state, quest);
+  }
   for (;;) {
     // Never paid twice: a goal brought forward, or one the list moved after where the village had got to, is passed over.
     while (state.quest < QUESTS.length && state.goalsPaid.includes(QUESTS[state.quest]!.id)) state.quest++;
     const index = goalIndex(state);
     state.goalUp = index;
     const quest = QUESTS[index];
-    if (!quest) return;
-    const [current, target] = quest.progress(state);
-    if (current < target) return;
+    if (!quest || !done(state, quest)) return;
     if (index === state.quest) state.quest++;
-    state.coins += quest.reward;
-    state.wood += quest.wood ?? 0;
-    state.goalsPaid.push(quest.id);
-    state.events.push({ type: 'quest', text: quest.text, reward: quest.reward, wood: quest.wood ?? 0 });
-    addXp(state, Math.round(quest.reward / 10));
-    if (isStar(quest.id)) refreshBonuses(state);
+    pay(state, quest);
   }
 }
 

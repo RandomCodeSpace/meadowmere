@@ -22,6 +22,7 @@ export const CHANGELOG: ChangeEntry[] = [
       'While you restore an old place, a ship may bring a crate of goods for it. The Old Lighthouse makes every ship give more, the Stone Circle every festival.',
       'A present is never lost: put it away, and it waits in Build, under Pretty.',
       'A new village starts with one wish at a time. Your first research brings wood for the barn.',
+      'A new age, a finished Great Work and restored old places now pay their reward at once. Whatever your village missed comes when you open it.',
       'From the Green City on, people in a home you just improved may wish for a lamp, flowers, a tree or a seat beside it. They always give you a present.',
       'Building sites of the Tower of Light and the Sky Lift have a flag and a bank of earth: you find them in deep snow too.',
     ],
