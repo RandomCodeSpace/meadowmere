@@ -157,7 +157,7 @@ for (const [width, height] of [[756, 352], [568, 320]] as const) {
     await tapped(page);
     await expect(words(lesson)).toBeVisible({ timeout: 15_000 });
     const seen = await watch(page, fields);
-    expect(seen).toMatchObject({ words: 'Slide over the fields', slides: 2, on: [], two: false });
+    expect(seen).toMatchObject({ words: 'Slide to harvest', slides: 2, on: [], two: false });
     for (const near of seen.near) expect(near).toBeLessThan(12);
 
     // The next time the player does it, while the hand still shows it.

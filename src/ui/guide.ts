@@ -1673,7 +1673,7 @@ export class Guide {
     this.slide ??= new panels.SlideHand(this.ui, (b) => !this.overlapsTop(b.left, b.top, b.right, b.bottom) && !this.menus.some((m) => b.left < m.right && b.right > m.left && b.top < m.bottom && b.bottom > m.top));
     this.lesson = { act: stroke.act, fields };
     this.taught = true;
-    this.slide.begin(fields.map(centreOf), stroke.act === 'sow' ? 'Slide to sow' : 'Slide over the fields', matchMedia('(prefers-reduced-motion: reduce)').matches, now);
+    this.slide.begin(fields.map(centreOf), stroke.act === 'sow' ? 'Slide to sow' : 'Slide to harvest', matchMedia('(prefers-reduced-motion: reduce)').matches, now);
     this.slide.frame(now, this.projector);
     return true;
   }
