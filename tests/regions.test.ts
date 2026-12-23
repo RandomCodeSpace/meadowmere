@@ -523,6 +523,8 @@ describe('the guide out to the regions', () => {
     state.coins = 1e6;
     state.wood = 400;
     state.quest = QUESTS.findIndex((q) => q.id === 'forager');
+    // It comes up once the village has land in any of the regions: here in the hills.
+    for (let p = 0; p < PLOT_COUNT; p++) if (regionAt(plotRect(p).x + 6, plotRect(p).y + 6) === 'hills') state.owned[p] = 1;
     const none = { tool: { type: 'none' as const }, selected: null };
     const step = guideStep(state, none);
     expect(step?.kind).toBe('plot');

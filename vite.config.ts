@@ -65,6 +65,13 @@ function offlineServiceWorker(): Plugin {
           staticHashes[url] = fileHash.get(file)!;
         }
       }
+      // Store index.html and the deferred audio/panels chunks in the first SW install batch
+      // so tapping offline right after a start or update never hits an uncached script.
+      const priority = (url: string): number =>
+        url === './index.html' ? 0
+          : /^\.\/assets\/(?:audio|panels)-/.test(url) ? 1
+          : 2;
+      coreAssets.sort((a, b) => priority(a) - priority(b));
       const source = readFileSync('src/sw.template.js', 'utf8')
         .replace('__VERSION__', version)
         .replace('"__CORE_ASSETS__"', JSON.stringify(coreAssets))

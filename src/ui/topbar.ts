@@ -5,7 +5,7 @@
 import { emblem, icon, type IconName } from '../icons';
 import { MAX_LEVEL, SEASONS, WEATHER } from '../sim/defs';
 import { populationCap } from '../sim/eras';
-import { currentQuest, goalIndex } from '../sim/quests';
+import { QUESTS, currentQuest, goalIndex, hallOf } from '../sim/quests';
 import { toGive } from '../sim/requests';
 import { xpForLevel, type GameState } from '../sim/state';
 import { canFill, caravanHere } from '../sim/trade';
@@ -25,8 +25,10 @@ const FIXED: readonly [string, IconName][] = [
 
 /** With less than this between the safe areas (pixels), long numbers are written short and menus.css packs closer. */
 const NARROW = 680;
-/** What the goal needs beside the level, in widths of the level's square: flag, count and two lines of words. */
+/** What the goal needs beside the level, in widths of the level's square: flag, a count of up to three digits and two lines of words. */
 const GOAL_WIDTH = 5;
+/** And for each digit more ("524/700"). */
+const GOAL_DIGIT = 0.37;
 /** And this much more before long numbers come back, and before the words go back beside the flag (under it the numbers
  *  stand closer, see menus.css): more than each of the two takes, or the whole row flips to and fro in every frame. */
 const LONG_NUMBERS = 1.6;
@@ -37,14 +39,15 @@ export interface Fit { narrow: boolean; short: boolean; under: boolean }
 
 /**
  * How to make room next, from how it is made now and the widths that gave
- * (pixels: the whole row, the numbers in it, the level's square). The goal
+ * (pixels: the whole row, the numbers in it, the level's square), and from the
+ * digits in the goal's count. The goal
  * always keeps its words: with little room the numbers are written short
  * first, and only if that is not enough the words go under the flag. One step
  * at a time, because each changes the widths.
  */
-export function fitGoal(now: Fit, { all, numbers, level }: { all: number; numbers: number; level: number }): Fit {
+export function fitGoal(now: Fit, { all, numbers, level, digits = 0 }: { all: number; numbers: number; level: number; digits?: number }): Fit {
   const narrow = all < NARROW;
-  const free = level ? (all - numbers) / level - 1 : Infinity;
+  const free = level ? (all - numbers) / level - 1 - GOAL_DIGIT * Math.max(0, digits - 3) : Infinity;
   return {
     narrow,
     short: narrow || now.under || free < GOAL_WIDTH + (now.short ? LONG_NUMBERS : 0),
@@ -108,8 +111,8 @@ export class TopBar {
     }
   }
 
-  /** What the observer saw last: the width of the whole row, of the numbers in it, and of the level's square. */
-  private room = { all: 0, numbers: 0, level: 0 };
+  /** What the observer saw last: the width of the whole row, of the numbers in it, and of the level's square; and how many digits the goal's count has. */
+  private room = { all: 0, numbers: 0, level: 0, digits: 0 };
 
   private fit(): void {
     this.fitted = fitGoal(this.fitted, this.room);
@@ -211,15 +214,20 @@ export class TopBar {
 
   private goal(state: GameState): void {
     const st = state.stats;
-    const key = `${state.rev}|${goalIndex(state)}|${state.population}|${Math.round(state.happiness)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.traded}|${st.caravans}|${state.techRev}|${state.level}`;
+    // Coins count for a goal of saving them.
+    const at = goalIndex(state);
+    const key = `${state.rev}|${at}|${QUESTS[at]?.saves === undefined ? '' : Math.floor(state.coins)}|${state.population}|${Math.round(state.happiness)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.traded}|${st.caravans}|${state.techRev}|${state.level}`;
     if (state === this.questState && key === this.questKey) return;
     this.questState = state;
     this.questKey = key;
     const goal = currentQuest(state);
     if (this.quest.hidden !== !goal) this.quest.hidden = !goal;
     if (!goal) return;
-    const count = `${goal.current}/${goal.target}`;
-    setHtml(this.quest, `${goal.quest.era === undefined ? icon('goal') : emblem(goal.quest.era + 1)}<b class="count">${count}</b><span class="what">${goal.quest.text}</span>`);
+    const count = `${number(goal.current)}/${number(goal.target)}`;
+    this.room.digits = count.replace(/\D/g, '').length;
+    this.fit();
+    const hall = hallOf(goal.quest);
+    setHtml(this.quest, `${hall === undefined ? icon('goal') : emblem(hall + 1)}<b class="count">${count}</b><span class="what">${goal.quest.text}</span>`);
     setAttr(this.quest, 'aria-label', `Goal: ${goal.quest.text}, ${count}. Reward ${goal.quest.reward} coins${goal.quest.wood ? ` and ${goal.quest.wood} wood` : ''}`);
   }
 

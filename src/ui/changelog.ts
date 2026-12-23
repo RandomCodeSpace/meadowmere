@@ -14,6 +14,16 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-23m',
+    date: '23 December',
+    items: [
+      'Draw one finger over fields side by side: it harvests or sows them all. The hand shows you how.',
+      'Plant puts the seed that suits you first: potatoes or corn need fewer taps for the same food.',
+      'Saving for your first town hall goes in small steps, and each step has its reward.',
+      'When you have worked for a while, a villager says thank you with a few coins.',
+    ],
+  },
+  {
     id: '2026-12-23l',
     date: '23 December',
     items: [

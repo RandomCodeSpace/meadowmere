@@ -535,16 +535,17 @@ describe.each([1, 3, 8])('a village from before research, at %i hours', (hours) 
     const soon = cost.coins - Math.floor(flows(state).coins.income * GOAL_WAIT_MINUTES);
     expect(soon, 'the village is too rich for this test').toBeGreaterThan(0);
     checkQuests(state);
-    expect(currentQuest(state)!.quest.id).toBe('windmill');
-    // A goal brought forward is paid, and the school's stays the first that is not.
-    put(state, 'windmill');
-    checkQuests(state);
-    expect(state.goalsPaid).toContain('windmill');
+    // Nor can the windmill be paid for yet.
     expect(currentQuest(state)!.quest.id).toBe('sawmill');
+    // A goal brought forward is paid, and the school's stays the first that is not.
+    put(state, 'sawmill');
+    checkQuests(state);
+    expect(state.goalsPaid).toContain('sawmill');
+    expect(currentQuest(state)!.quest.id).toBe('workshop');
     expect(QUESTS[state.quest]!.id).toBe('school');
     const again = deserialize(JSON.parse(JSON.stringify(serialize(state, 0))), true)!;
     checkQuests(again);
-    expect(currentQuest(again)!.quest.id).toBe('sawmill');
+    expect(currentQuest(again)!.quest.id).toBe('workshop');
     // Nearly there, it comes up, and stays up when the coins go elsewhere.
     state.coins = soon + 1;
     checkQuests(state);
@@ -556,7 +557,7 @@ describe.each([1, 3, 8])('a village from before research, at %i hours', (hours) 
     const paid = state.goalsPaid.length;
     state.buildings.find((b) => b.kind === 'school')!.kind = 'school_2';
     checkQuests(state);
-    expect(currentQuest(state)!.quest.id).toBe('sawmill');
+    expect(currentQuest(state)!.quest.id).toBe('workshop');
     expect(state.goalsPaid.length).toBe(paid + 1);
   });
 

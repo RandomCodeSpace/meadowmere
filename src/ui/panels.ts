@@ -20,3 +20,4 @@ export { SchoolView } from './school';
 export { CloudView, isStandalone, NewsView, SettingsView, VERSION } from './settings';
 export { ShipsView } from './ships';
 export { SkyView } from './sky';
+export { SlideHand } from './slide';

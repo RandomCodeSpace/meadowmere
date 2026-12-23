@@ -140,12 +140,18 @@ it once fell silent. So a step is only given when the one after it exists too (`
 While the village is a hamlet, and on until the first goals of the Village are done (up to its school: `learning`), the hand (`src/ui/guide.ts`) always has a next step when there is something to do: the goal's,
 or while the goal waits, what is ripe, an empty field, a wish that can be granted, one more field, one more home, what
 homes miss. Later it helps with goals and wishes only, and with food while the store holds less than five minutes of it.
+While the goal is to save for the first hall it leads to no new home, but for the beds that hall needs ("Beds for the new hall"): who is told to save is not led to spend.
 What the goal costs next (`goalPrice`) stays in the store: the hand gives no wish the wood and stone the goal is saving for,
 but the one the player asked to be shown, and collects what the goal is short of. It never leads into hunger: food for five minutes stays in the store. It says so in at
 most five words. It shows at once to a player who follows it, and after a pause to one who does not. When what it points
 at is out of sight, it points at the goal, which leads there, from below all its words. It stands right at a card, in front of the tabs.
 `tests/follow.test.ts` plays a player who does only what the hand says, and `tests/hand-to-town.test.ts` follows it as far as the Town.
 `tests/late-hand.test.ts` follows it in two late cities and, by taps on the screen, `tests/e2e/late-hand.spec.ts` in one of them: between two things done it never points at the same thing twice.
+**The hand teaches the stroke** (`src/ui/slide.ts`; when: `strokeToShow` in `src/sim/stroke.ts`): to a player who taps fields one by one it shows, on three to
+five of them side by side, that one finger drawn over them takes them all. It presses down on the first, slides over the others twice and slowly, and says
+"Slide to harvest", or "Slide to sow" with a seed in hand. The words stand still over the fields. It comes 1.5 seconds after the last press, only where all of the
+row is in sight and no strip but Plant is open, ends with any press, and never comes again once the player has done it ("All in one stroke!") or has seen it three times. For less motion it is a
+still picture with an arrow. While it shows, the pointing hand rests.
 A new goal that is not about one building needs its case in `guideStep`, and in `goalPrice` when it costs something.
 
 ## Small moments
@@ -153,6 +159,11 @@ A new goal that is not about one building needs its case in `guideStep`, and in 
 - **A new village starts quietly** (`src/ui/quiet.ts`): only the level, the goal, the coins, Settings and Build are there. Each
   other number and button appears when it first means something, with one short message. All of them have their place
   from the start and only become visible, so nothing moves under a finger. Every other village shows everything.
+- **Plant puts the seed that suits the player first**, picked already (`seedFor` in `src/sim/seeds.ts`): potatoes or corn for one whose fields rest for
+  long, and nothing changes for one who keeps up. Once a visit a line says what the player gains ("Corn needs fewer taps: 90 food from one harvest."), never that it grows or waits while they are away. A tap on another
+  seed is the player's choice, and Plant opens on theirs from then on. The hand suggests the same seed, and never takes one out of the player's hand.
+- **A villager says thank you** (`src/sim/thanks.ts`) when a player of the first two ages has worked for six minutes and nothing was paid: the villager
+  waves, hearts and "+25" rise over their home, and one message has their name and what for ("Clara: thank you for the bread.").
 - **Newcomers say hello.** The first villager of each of the first five homes steps out, waves and says their name in a
   label without a button; later one in ten does. The camera never moves for it.
 - **An age begins** (`src/moment.ts`): the light runs over the town, the name stands under the new hall, then the camera goes

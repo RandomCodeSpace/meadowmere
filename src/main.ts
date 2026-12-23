@@ -4,6 +4,7 @@
 import type { GameAudio, Sfx } from './audio';
 import { emptyMix, worldMix, type WorldMix } from './world-mix';
 import { Controls, type Point } from './input/controls';
+import { onTheWay } from './input/way';
 import { ModelLibrary } from './render/models';
 import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN, type SceneCue } from './render/renderer';
@@ -20,6 +21,7 @@ import {
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
+import { fieldTaken, STROKE_LEAST } from './sim/stroke';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { listWords } from './sim/seasons';
 import { fairMorningSeed, seasonAt, skyTime, sunUp, weatherAt } from './sim/weather';
@@ -32,6 +34,7 @@ import { assignCrop, switchHands } from './sim/hands';
 import { buildTime, bestSchool, improveTime, reasonText, researchError, startResearch, stopResearch } from './sim/research';
 import {
   isClearableNature, isDecorOrPath, villagerInfo,
+  villagerName,
 } from './sim/inspect';
 import { SAVE_KEY, openVillage, type Opening } from './keep';
 import type { About, PartName, PhoneCheck } from './phone-check';
@@ -113,7 +116,7 @@ const PLACE_MESSAGES: Record<PlaceError, string> = {
  * has `begun`: the finger moved a little, or lifted again as a tap. That way
  * the first finger of a two-finger pinch never places, plants or picks anything.
  */
-type Stroke = { start: Point; begun: boolean } & (
+type Stroke = { start: Point; begun: boolean; was?: Point } & (
   | { type: 'build'; kind: BuildingKind; origin: { x: number; y: number }; last: string; placed: number; warned: boolean }
   | { type: 'seed'; crop: CropKind; count: number; warned: boolean }
   /** `first` is what the finger went down on: its roof or its marker can show over other ground. */
@@ -199,14 +202,17 @@ interface ActiveBubble {
 /** Defers loading the Web Audio synth until the first sound or user gesture. */
 function lazyAudio(): GameAudio {
   let real: GameAudio | null = null;
-  let loading: Promise<GameAudio> | null = null;
+  let loading: Promise<GameAudio | null> | null = null;
   let muted = false;
-  const load = (): Promise<GameAudio> => {
+  const load = (): Promise<GameAudio | null> => {
     if (!loading) {
       loading = import('./audio').then(({ createAudio }) => {
         real = createAudio();
         real.setMuted(muted);
         return real;
+      }, () => {
+        loading = null;
+        return null;
       });
     }
     return loading;
@@ -214,7 +220,7 @@ function lazyAudio(): GameAudio {
   return {
     unlock(): void {
       if (real) real.unlock();
-      else void load().then((a) => a.unlock());
+      else void load().then((a) => a?.unlock());
     },
     setMuted(m: boolean): void {
       muted = m;
@@ -226,7 +232,7 @@ function lazyAudio(): GameAudio {
     play(name: Sfx, options?: { pitch?: number; volume?: number }): void {
       if (muted) return;
       if (real) real.play(name, options);
-      else void load().then((a) => a.play(name, options));
+      else void load().then((a) => { if (!muted) a?.play(name, options); });
     },
     // Before the first tap there is nothing to keep going.
     world(ask): void { real?.world(ask); },
@@ -1667,6 +1673,7 @@ class Game {
     if (b && waitsForRoom(this.state, b)) return this.noRoom(b, run);
     const result = b ? harvestCrop(this.state, b.id) : null;
     if (!b || !result) return false;
+    fieldTaken(this.state, run);
     const c = centreOf(b);
     this.renderer.harvestBurst(c.x, c.y, result.crop);
     this.float(c.x, c.y, 0.9, `+${result.food} 🍞`);
@@ -1849,6 +1856,7 @@ class Game {
       return false;
     }
     plantCrop(this.state, b.id, crop);
+    fieldTaken(this.state, run);
     this.audio.play('plant', { pitch: 1 + Math.min(run, 10) * 0.05 });
     return true;
   }
@@ -2137,7 +2145,13 @@ class Game {
       stroke.begun = true;
       this.act(stroke, stroke.start);
     }
-    this.act(stroke, p);
+    if (stroke.type === 'build') {
+      this.act(stroke, p);
+      return;
+    }
+    // However quick the finger is, it leaves out no field on its way.
+    onTheWay(stroke.was ?? stroke.start, p, 0.8, (gx, gy) => this.act(stroke, { ...p, gx, gy }));
+    stroke.was = p;
   }
 
   /** Where the building finger is on the stage, and how long it has been by the edge. */
@@ -2208,6 +2222,8 @@ class Game {
         this.keepInSight(Number(x), Number(y));
       }
     }
+    // One finger over the whole row, as the hand showed it.
+    if (stroke && stroke.type !== 'build' && stroke.count >= STROKE_LEAST && this.guide.learnt()) this.hud.toast('All in one stroke!', 'good');
     this.stroke = null;
     this.overMenu = false;
     this.guide.placing(null);
@@ -2529,6 +2545,20 @@ class Game {
           this.hud.toast(`🎯 Done: ${event.text}${event.reward ? `  +${event.reward} 🪙` : ''}${event.wood ? ` +${event.wood} 🪵` : ''}`, 'good');
           this.audio.play('quest');
           break;
+        case 'thanks': {
+          const who = this.state.citizens.find((c) => c.id === event.citizen);
+          const home = this.state.byId.get(who?.home ?? 0);
+          if (who && home) {
+            // Where they stand and wave, or over their home.
+            const { x, y } = who.hidden ? centreOf(home) : who;
+            this.float(x, y, who.hidden ? 2 : 1.2, `+${event.coins} 🪙`);
+            this.renderer.heartBurst(x, y, who.hidden ? 1.4 : 0.7, 3);
+          }
+          this.renderer.wave(event.citizen, 5);
+          this.hud.toast(`😊 ${villagerName(event.citizen, this.state.seed)}: thank you for ${event.what}.  +${event.coins} 🪙`, 'good');
+          this.audio.play('quest');
+          break;
+        }
         case 'landmark': {
           const { name, gift } = LANDMARKS[event.kind];
           this.hud.toast(`${name} ${STEP_WORDS[event.step - 1]!}${event.step === FINISHED ? `: ${gift.short}` : ''}`, 'good');
@@ -2748,6 +2778,7 @@ class Game {
       || this.moment.active
       || this.editor !== null
       || this.check !== null
+      || this.guide.teaching
       || this.controls.moving
       || this.renderer.animating
       || now - this.lastInputAt < 800;

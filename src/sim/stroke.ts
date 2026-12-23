@@ -1,0 +1,68 @@
+// One finger slid over fields that lie side by side harvests or sows them all. Players who tap them one by one are shown it
+// once, by the hand (src/ui/guide.ts): when is decided here.
+
+import { CROPS, isKind, type CropKind } from './defs';
+import { amountOf, buildingIndex, cropStage, fits, onWildLand, type Building, type GameState } from './state';
+
+/** So many fields are taken one by one before the hand shows the quicker way. */
+export const STROKE_TAPS = 10;
+/** From so many fields side by side it is worth it, and no more than so many are shown. */
+export const STROKE_LEAST = 3;
+const STROKE_MOST = 5;
+
+export interface Stroke {
+  act: 'harvest' | 'sow';
+  /** The fields in the order in which the finger passes over them: the straight line from the middle of one to the next stays on the two. */
+  fields: Building[];
+}
+
+/** The player has harvested or sown a field: `run` is how many the same finger had taken before it without leaving the screen. */
+export function fieldTaken(state: GameState, run: number): void {
+  if (run > 0) state.strokeKnown = true;
+  else state.fieldTaps++;
+}
+
+/** The hand has shown it: never again. */
+export function strokeShown(state: GameState): void {
+  state.strokeKnown = true;
+}
+
+/** Two fields that touch along an edge. */
+const touch = (a: Building, b: Building): boolean => {
+  const x = Math.abs(a.x - b.x);
+  const y = Math.abs(a.y - b.y);
+  return (x === 2 && y < 2) || (y === 2 && x < 2);
+};
+
+/** The longest way over fields that touch, straight on where it can. */
+function wayOver(fields: readonly Building[]): Building[] {
+  let best: Building[] = [];
+  const walk = (way: Building[]): void => {
+    if (way.length > best.length) best = [...way];
+    const at = way[way.length - 1]!;
+    const from = way[way.length - 2];
+    const ahead = from && fields.find((f) => f.x - at.x === at.x - from.x && f.y - at.y === at.y - from.y);
+    for (const next of ahead ? [ahead, ...fields.filter((f) => f !== ahead)] : fields) {
+      if (best.length === STROKE_MOST) return;
+      if (!way.includes(next) && touch(at, next)) walk([...way, next]);
+    }
+  };
+  for (const field of fields) walk([field]);
+  return best;
+}
+
+/**
+ * The stroke the hand should show now, or null: never when the player knows it, and not before they have tapped enough
+ * fields one by one. With `seed` in hand it goes over empty fields, if the coins do for all of them, else over ripe ones,
+ * if the store has room for all of them.
+ */
+export function strokeToShow(state: GameState, seed: CropKind | null): Stroke | null {
+  if (state.strokeKnown || state.fieldTaps < STROKE_TAPS) return null;
+  const mine = buildingIndex(state).producers.filter((b) => isKind(b.kind, 'field') && !onWildLand(state, b));
+  if (seed) {
+    const fields = wayOver(mine.filter((b) => !b.crop));
+    if (fields.length >= STROKE_LEAST && state.coins >= CROPS[seed].cost * fields.length) return { act: 'sow', fields };
+  }
+  const fields = wayOver(mine.filter((b) => cropStage(state, b) === 3));
+  return fields.length >= STROKE_LEAST && fits(state, 'food', fields.reduce((sum, b) => sum + amountOf(b), 0)) ? { act: 'harvest', fields } : null;
+}

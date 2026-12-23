@@ -210,6 +210,10 @@ describe('the row along the top', () => {
         steps.add(JSON.stringify(fit));
       }
     }
+    // A long count needs more room than a short one.
+    const wide = { all: 844, numbers: 530, level: 47 };
+    expect(fitGoal({ narrow: false, short: true, under: false }, { ...wide, digits: 2 }).under).toBe(false);
+    expect(fitGoal({ narrow: false, short: true, under: false }, { ...wide, digits: 6 }).under).toBe(true);
     // All of them happen: long numbers, short ones, the words under the flag, and the narrow phone.
     expect(steps.size).toBe(4);
   });

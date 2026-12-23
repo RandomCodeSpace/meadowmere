@@ -172,6 +172,8 @@ export interface RunSummary {
   goalStalls: GoalStall[];
   /** Seconds each goal was up, by its id. */
   goalStood: Record<string, number>;
+  /** The longest time in the first ages without a goal paid, a level or a villager's thanks, in seconds (see `src/sim/thanks.ts`). */
+  rewardGap: number;
   totalStallActiveSeconds: number;
   totalStallWallSeconds: number;
   snapshots: Snapshot[];
