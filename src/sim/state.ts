@@ -411,6 +411,10 @@ export interface GameState {
   goalsPaid: string[];
   /** The goal that has come up (see `goalIndex` in quests.ts), or -1. Never saved. */
   goalUp: number;
+  /** Fields harvested or sown with a tap for each since the game was opened (see stroke.ts). Not saved. */
+  fieldTaps: number;
+  /** The player slides a finger over several fields, or has been shown how. */
+  strokeKnown: boolean;
   stats: Stats;
   events: GameEvent[];
   coinFrac: number;
@@ -694,7 +698,7 @@ export function emptyState(seed: number, waterVersion = 1, headlands = waterVers
     requests: emptyRequests(), festivals: emptyFestivals(), ships: emptyShips(), nextOrderId: 1,
     merchant: { nextAt: 0, leavesAt: 0, deal: null, dealsLeft: 0 },
     caravan: { nextAt: 0, leavesAt: 0, order: null },
-    happiness: 50, quest: 0, goalsPaid: [], goalUp: -1,
+    happiness: 50, quest: 0, goalsPaid: [], goalUp: -1, fieldTaps: 0, strokeKnown: false,
     stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0, seasonal: 0, potatoes: 0 },
     events: [], coinFrac: 0, needsTimer: 0, places: [], wildBelow: 0, sites: [], improveAll: [], regrowth: [],
     // A blank map owns all its land; `newGame` keeps only the middle.

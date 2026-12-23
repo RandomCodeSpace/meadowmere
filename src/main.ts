@@ -20,6 +20,7 @@ import {
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
+import { fieldTaken } from './sim/stroke';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { listWords } from './sim/seasons';
 import { fairMorningSeed, seasonAt, skyTime, sunUp, weatherAt } from './sim/weather';
@@ -1667,6 +1668,7 @@ class Game {
     if (b && waitsForRoom(this.state, b)) return this.noRoom(b, run);
     const result = b ? harvestCrop(this.state, b.id) : null;
     if (!b || !result) return false;
+    fieldTaken(this.state, run);
     const c = centreOf(b);
     this.renderer.harvestBurst(c.x, c.y, result.crop);
     this.float(c.x, c.y, 0.9, `+${result.food} 🍞`);
@@ -1849,6 +1851,7 @@ class Game {
       return false;
     }
     plantCrop(this.state, b.id, crop);
+    fieldTaken(this.state, run);
     this.audio.play('plant', { pitch: 1 + Math.min(run, 10) * 0.05 });
     return true;
   }

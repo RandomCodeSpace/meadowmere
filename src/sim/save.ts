@@ -155,6 +155,8 @@ export interface SaveData {
    * paid). Missing in saves from before rewards were recorded.
    */
   gp?: string[];
+  /** The player knows that one stroke of the finger takes several fields (see `GameState.strokeKnown`). Missing until then. */
+  sk?: 1;
   /**
    * Water map generator version. Missing in older saves, which keep version 1.
    * Never above 2: a village made by the sea says so in `w` (see src/sim/shore.ts).
@@ -276,6 +278,7 @@ export function serialize(state: GameState, now: number): SaveData {
     quest: state.quest,
     q: questId(state),
     gp: paidAhead(state),
+    ...(state.strokeKnown ? { sk: 1 as const } : {}),
     stats: { ...state.stats },
     wb: state.wildBelow,
     trees: state.regrowth.map((t) => [t.id, TREE_KINDS.indexOf(t.kind), tileIndex(t.x, t.y), t.cutAt]),
@@ -525,6 +528,8 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   state.rng = rngVal;
   state.time = timeVal;
   state.longDay = d.ld === 1;
+  if (d.sk !== undefined && d.sk !== 1) return null;
+  state.strokeKnown = d.sk === 1;
   state.speed = speed;
   state.coins = coinsVal;
   state.food = foodVal;
