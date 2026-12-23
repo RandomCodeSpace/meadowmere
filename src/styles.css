@@ -337,11 +337,18 @@ html.installed body {
   stroke-width: 13px;
   stroke-linecap: round;
   stroke-linejoin: round;
-  opacity: 0.6;
+  opacity: 0.5;
 }
 
-#slide .line {
+#slide .line,
+#slide .edge {
   stroke-dasharray: 1;
+}
+
+#slide .edge {
+  stroke: var(--sun);
+  stroke-width: 18px;
+  opacity: 0.45;
 }
 
 #slide .arrow {

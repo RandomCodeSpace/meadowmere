@@ -1,7 +1,7 @@
 // The hand teaches the stroke: one finger drawn over the fields takes them all
 // (src/sim/stroke.ts says when, src/ui/slide.ts how it looks).
 
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { QUESTS } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
 import { TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, placementError, removeBuilding, xpForLevel, type Building } from '../../src/sim/state';
@@ -41,6 +41,8 @@ async function openFields(page: Page, ripe: boolean): Promise<Building[]> {
   return fields;
 }
 
+/** The frame round it has no size, so it never counts as visible: its words do. */
+const words = (lesson: Locator): Locator => lesson.locator('.tip');
 const middle = (b: Building): { x: number; y: number } => ({ x: b.x + 1, y: b.y + 1 });
 /** The count of single taps is not saved: here it is as after ten of them. */
 const tapped = (page: Page): Promise<void> => page.evaluate((taps) => { (window as unknown as StrokeWindow).meadowmere.state.fieldTaps = taps; }, STROKE_TAPS);
@@ -153,19 +155,19 @@ for (const [width, height] of [[756, 352], [568, 320]] as const) {
     await page.waitForTimeout(2500);
     await expect(lesson).toHaveCount(0);
     await tapped(page);
-    await expect(lesson).toBeVisible({ timeout: 15_000 });
+    await expect(words(lesson)).toBeVisible({ timeout: 15_000 });
     const seen = await watch(page, fields);
     expect(seen).toMatchObject({ words: 'Slide over the fields', slides: 2, on: [], two: false });
     for (const near of seen.near) expect(near).toBeLessThan(12);
 
     // The next time the player does it, while the hand still shows it.
     await soon(page);
-    await expect(lesson).toBeVisible({ timeout: 15_000 });
+    await expect(words(lesson)).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(1500);
     await page.screenshot({ path: `test-results/stroke/harvest-${name}.png` });
     const [before, lifted] = await stroke(page, fields);
     expect(lifted, 'the stroke does not move the map').toEqual(before);
-    await expect(lesson).toBeHidden();
+    await expect(words(lesson)).toBeHidden();
     await expect.poll(() => cropsOf(page, fields)).toEqual([false, false, false, false]);
     await expect(page.locator('#toasts')).toContainText('All in one stroke!', { timeout: 30_000 });
     await page.screenshot({ path: `test-results/stroke/done-${name}.png` });
@@ -184,7 +186,7 @@ for (const [width, height] of [[756, 352], [568, 320]] as const) {
     await bring(page, fields);
     await tapped(page);
     const lesson = page.locator('#slide');
-    await expect(lesson).toBeVisible({ timeout: 15_000 });
+    await expect(words(lesson)).toBeVisible({ timeout: 15_000 });
     await expect(lesson.locator('.tip')).toHaveText('Slide to sow');
     await page.waitForTimeout(1500);
     await page.screenshot({ path: `test-results/stroke/sow-${name}.png` });
@@ -208,7 +210,7 @@ test('for less motion it is a still picture with an arrow, and after three showi
   const lesson = page.locator('#slide');
   for (let i = 1; i <= 3; i++) {
     await soon(page);
-    await expect(lesson).toBeVisible({ timeout: 15_000 });
+    await expect(words(lesson)).toBeVisible({ timeout: 15_000 });
     await expect(lesson).toHaveClass('still');
     await expect(lesson.locator('.arrow')).toHaveAttribute('points', /\d/);
     if (i === 1) await page.screenshot({ path: `test-results/stroke/still-${name}.png` });
@@ -220,6 +222,6 @@ test('for less motion it is a still picture with an arrow, and after three showi
   }
   await soon(page);
   await page.waitForTimeout(3000);
-  await expect(lesson).toBeHidden();
+  await expect(words(lesson)).toBeHidden();
   expect(await cropsOf(page, fields)).toEqual([true, true, true, true]);
 });

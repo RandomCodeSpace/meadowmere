@@ -78,6 +78,8 @@ export class SlideHand {
   private tip: HTMLElement;
   private trail: SVGSVGElement;
   private line: SVGPolylineElement;
+  /** The golden rim of the trail: in snow the pale line alone is lost over the ripe corn. */
+  private edge: SVGPolylineElement;
   private arrow: SVGPolylineElement;
   private spots: readonly { x: number; y: number }[] = [];
   /** Where they are on the stage: x, y, x, y and so on. */
@@ -96,11 +98,12 @@ export class SlideHand {
     this.root.id = 'slide';
     this.root.hidden = true;
     this.root.setAttribute('aria-hidden', 'true');
-    this.root.innerHTML = '<svg><polyline class="line" pathLength="1"/><polyline class="arrow"/></svg>'
+    this.root.innerHTML = '<svg><polyline class="edge" pathLength="1"/><polyline class="line" pathLength="1"/><polyline class="arrow"/></svg>'
       + `<div class="finger"><i class="ring"></i><span class="hand">${icon('glove')}</span></div><div class="tip"></div>`;
     const find = <T extends Element>(what: string): T => this.root.querySelector<T>(what)!;
     this.trail = find('svg');
     this.line = find('.line');
+    this.edge = find('.edge');
     this.arrow = find('.arrow');
     this.finger = find('.finger');
     this.ring = find('.ring');
@@ -139,7 +142,7 @@ export class SlideHand {
     this.ring.style.transform = `scale(${(1.5 - look.down * 0.5).toFixed(3)})`;
     this.ring.style.opacity = look.down.toFixed(2);
     this.trail.style.opacity = look.trail.toFixed(2);
-    this.line.style.strokeDashoffset = (this.still ? 0 : 1 - look.along).toFixed(3);
+    this.line.style.strokeDashoffset = this.edge.style.strokeDashoffset = (this.still ? 0 : 1 - look.along).toFixed(3);
     return true;
   }
 
@@ -174,7 +177,7 @@ export class SlideHand {
     this.trail.setAttribute('height', String(Math.ceil(bottom - top + ROOM * 2)));
     const points: string[] = [];
     for (let i = 0; i < at.length; i += 2) points.push(`${(at[i]! - x0).toFixed(1)},${(at[i + 1]! - y0).toFixed(1)}`);
-    this.line.setAttribute('points', points.join(' '));
+    for (const line of [this.edge, this.line]) line.setAttribute('points', points.join(' '));
     if (this.still) this.arrow.setAttribute('points', arrowAt(at, x0, y0));
     this.say(left, top, right, bottom);
   }
