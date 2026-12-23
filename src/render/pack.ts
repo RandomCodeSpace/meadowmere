@@ -346,16 +346,18 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
     for (let k = 0; k < n; k++) dst[k] = bytes[offset + k]! | (bytes[hi + k]! << 8);
     offset += n * 2;
   };
-  /** Reads an index list into `dst` and resolves codes to table positions. */
+  /** Reads an index list into `dst` and resolves codes to table positions in one pass. */
   const readIndicesInto = (n: number, size: number, dst: Uint16Array): void => {
-    readU16Into(n, dst);
+    if (offset + n * 2 > bytes.length) throw new Error('Model pack is cut short');
+    const hi = offset + n;
     let next = 0;
     for (let k = 0; k < n; k++) {
-      const at = next - dst[k]!;
+      const at = next - (bytes[offset + k]! | (bytes[hi + k]! << 8));
       if (at < 0 || at >= size) throw new Error('Model pack index out of range');
       if (at === next) next++;
       dst[k] = at;
     }
+    offset += n * 2;
   };
 
   const lut = linearTable();
@@ -391,7 +393,7 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
         x = (1 - Math.abs(y)) * (fx >= 0 ? 1 : -1);
         y = (1 - Math.abs(fx)) * (y >= 0 ? 1 : -1);
       }
-      const invLen = 1 / (Math.hypot(x, y, z) || 1);
+      const invLen = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
       const o = k * 3;
       norBuf[o] = x * invLen;
       norBuf[o + 1] = y * invLen;

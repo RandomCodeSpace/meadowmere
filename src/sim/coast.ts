@@ -62,8 +62,52 @@ function evened(rowOf: (y: number) => number, y: number): number {
   return Math.max(Math.min(above, below), Math.min(Math.max(above, below), rowOf(y)));
 }
 
+const CACHE_MIN = -128;
+const CACHE_LEN = 384; // covers y in [-128, 255]
+const UNSET = -2147483648;
+
+let rowSeed = NaN;
+const coastRowCache = new Int32Array(CACHE_LEN);
+const riverWestCache = new Int32Array(CACHE_LEN);
+const riverEastCache = new Int32Array(CACHE_LEN);
+let mouthSplitRow = UNSET;
+
+function ensureRowSeed(seed: number): void {
+  if (rowSeed === seed) return;
+  rowSeed = seed;
+  coastRowCache.fill(UNSET);
+  riverWestCache.fill(UNSET);
+  riverEastCache.fill(UNSET);
+  mouthSplitRow = UNSET;
+}
+
+let coastKeySeed = NaN;
+let coastKeyVer = -1;
+let coastKeyHead = -999;
+const coastAtCache = new Int32Array(CACHE_LEN);
+
+function ensureCoastVillage(seed: number, waterVersion: number, headlands: number): void {
+  if (coastKeySeed === seed && coastKeyVer === waterVersion && coastKeyHead === headlands) return;
+  coastKeySeed = seed;
+  coastKeyVer = waterVersion;
+  coastKeyHead = headlands;
+  coastAtCache.fill(UNSET);
+}
+
 /** The first tile of sea in row `y` of a village made by the sea. */
-export const coastRow = (y: number, seed: number): number => evened((at) => Math.round(coastLine(at + 0.5, seed)), y);
+export const coastRow = (y: number, seed: number): number => {
+  const idx = y - CACHE_MIN;
+  if (idx >= 0 && idx < CACHE_LEN && (y | 0) === y) {
+    ensureRowSeed(seed);
+    let v = coastRowCache[idx]!;
+    if (v === UNSET) {
+      v = evened((at) => Math.round(coastLine(at + 0.5, seed)), y);
+      coastRowCache[idx] = v;
+    }
+    return v;
+  }
+  return evened((at) => Math.round(coastLine(at + 0.5, seed)), y);
+};
 
 /** True when tile (x, y) is sea in a village made by the sea. */
 export const seaTile = (x: number, y: number, seed: number): boolean => x >= coastRow(y, seed);
@@ -81,6 +125,20 @@ export function riverLine(y: number, seed: number): number {
 
 /** The tiles that river covers in row `y`: its bank from (west) or to (east), evened like the shore. */
 function riverBank(y: number, seed: number, side: -1 | 1): number {
+  const idx = y - CACHE_MIN;
+  if (idx >= 0 && idx < CACHE_LEN && (y | 0) === y) {
+    ensureRowSeed(seed);
+    const cache = side === -1 ? riverWestCache : riverEastCache;
+    let v = cache[idx]!;
+    if (v === UNSET) {
+      v = evened((at) => {
+        const slope = riverLine(at + 1, seed) - riverLine(at, seed);
+        return Math.round(riverLine(at + 0.5, seed) + side * RIVER_HALF * Math.sqrt(1 + slope * slope));
+      }, y);
+      cache[idx] = v;
+    }
+    return v;
+  }
   return evened((at) => {
     // As wide across its own course where it runs aslant.
     const slope = riverLine(at + 1, seed) - riverLine(at, seed);
@@ -93,6 +151,18 @@ export function mouthRiverTile(x: number, y: number, seed: number): boolean {
   if (x >= coastRow(y, seed) || x < riverBank(y, seed, -1)) return false;
   if (x < riverBank(y, seed, 1)) return true;
   // The land between the river and the sea begins where it is three tiles wide, not as a sliver.
+  ensureRowSeed(seed);
+  if (mouthSplitRow === UNSET) {
+    let found = 1_000_000;
+    for (let row = Math.floor(RIVER_MOUTH_Y); row < CACHE_MIN + CACHE_LEN; row++) {
+      if (coastRow(row, seed) - riverBank(row, seed, 1) > 2) {
+        found = row;
+        break;
+      }
+    }
+    mouthSplitRow = found;
+  }
+  if (y < CACHE_MIN + CACHE_LEN) return y < mouthSplitRow;
   for (let row = Math.floor(RIVER_MOUTH_Y); row <= y; row++) if (coastRow(row, seed) - riverBank(row, seed, 1) > 2) return false;
   return true;
 }
@@ -141,6 +211,17 @@ function oldLine(y: number, seed: number): number {
 export function coastAt(village: CoastVillage, y: number): number {
   const { seed, waterVersion, headlands } = village;
   if (headlands === NO_SEA) return Infinity;
+  const idx = y - CACHE_MIN;
+  if (idx >= 0 && idx < CACHE_LEN && (y | 0) === y) {
+    ensureCoastVillage(seed, waterVersion, headlands);
+    let v = coastAtCache[idx]!;
+    if (v === UNSET) {
+      const line = waterVersion >= SEA_VERSION ? coastLine : oldLine;
+      v = evened((at) => Math.max(Math.round(line(at + 0.5, seed)), MAP_W - rowsToHeadland(headlands, at)), y);
+      coastAtCache[idx] = v;
+    }
+    return v;
+  }
   const line = waterVersion >= SEA_VERSION ? coastLine : oldLine;
   // A headland reaches the map's edge and slopes back a tile a row either side.
   return evened((at) => Math.max(Math.round(line(at + 0.5, seed)), MAP_W - rowsToHeadland(headlands, at)), y);

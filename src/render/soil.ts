@@ -125,8 +125,13 @@ function blocks(out: Float32Array, cx: number, cy: number, weight: number, rando
         dx = ix2 + px[k]! - fx; dy = j + py[k]! - fy; d = dx * dx + dy * dy;
         if (d < first) { second = first; first = d; own = k; rise = dy; } else if (d < second) second = d;
       }
-      const gap = Math.sqrt(second) - Math.sqrt(first);
-      out[rowOut + x]! += weight * (shade[own]! - rise * 0.35 - (gap < 0.13 ? (0.13 - gap) * 6 : 0));
+      // Since first <= 2 in a 3×3 unit-cell lattice, sqrt(second) - sqrt(first) < 0.13 requires second - first < 0.39.
+      let crack = 0;
+      if (second - first < 0.39) {
+        const gap = Math.sqrt(second) - Math.sqrt(first);
+        if (gap < 0.13) crack = (0.13 - gap) * 6;
+      }
+      out[rowOut + x]! += weight * (shade[own]! - rise * 0.35 - crack);
     }
   }
 }

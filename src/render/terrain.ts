@@ -74,7 +74,27 @@ export class Terrain {
       this.pads.push({ site, y: Math.min(PAD_TOP, Math.max(0, this.shaped(site.x, site.z, h[j * W + i]!))) });
     }
     for (let j = 0; j < H; j++) {
-      for (let i = 0; i < W; i++) h[j * W + i] = this.levelled(i / LAND_RES - LAND_BORDER, j / LAND_RES - LAND_BORDER, h[j * W + i]!);
+      const z = j / LAND_RES - LAND_BORDER;
+      const row = j * W;
+      for (let i = 0; i < W; i++) h[row + i] = this.shaped(i / LAND_RES - LAND_BORDER, z, h[row + i]!);
+    }
+    // Apply landmark levelling only inside each pad's bounding box instead of scanning all 440×440 samples per pad.
+    for (const { site, y } of this.pads) {
+      const r = site.half + 3;
+      const i0 = Math.max(0, Math.floor((site.x - r + LAND_BORDER) * LAND_RES));
+      const i1 = Math.min(W - 1, Math.ceil((site.x + r + LAND_BORDER) * LAND_RES));
+      const j0 = Math.max(0, Math.floor((site.z - r + LAND_BORDER) * LAND_RES));
+      const j1 = Math.min(H - 1, Math.ceil((site.z + r + LAND_BORDER) * LAND_RES));
+      for (let j = j0; j <= j1; j++) {
+        const z = j / LAND_RES - LAND_BORDER;
+        const row = j * W;
+        for (let i = i0; i <= i1; i++) {
+          const x = i / LAND_RES - LAND_BORDER;
+          if (x >= 0 && z >= 0 && x <= MAP_W && z <= MAP_H) continue;
+          const k = row + i;
+          h[k] = h[k]! + (y - h[k]!) * padAt(site, x, z);
+        }
+      }
     }
     const shelter = this.shelter();
     const shape = new Uint8Array(W * H * 4);
@@ -185,14 +205,6 @@ export class Terrain {
   private coverData: Uint8Array;
   private pads: { site: LandmarkSite; y: number }[] = [];
   private sums = new Float32Array((MAP_W * LAND_RES / 2 + 1) * (MAP_H * LAND_RES / 2 + 1) * 3);
-
-  /** The finished height at a point: that of the land, level where a landmark stands. */
-  private levelled(x: number, z: number, baked: number): number {
-    let h = this.shaped(x, z, baked);
-    if (x >= 0 && z >= 0 && x <= MAP_W && z <= MAP_H) return h;
-    for (const { site, y } of this.pads) h += (y - h) * padAt(site, x, z);
-    return h;
-  }
 
   /** The baked height at a point, cut by the village's river, road and coast. */
   private shaped(x: number, z: number, baked: number): number {

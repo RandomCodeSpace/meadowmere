@@ -106,16 +106,20 @@ let lastNavAt = 0;
 /** Caches URLs not yet stored in `CACHE` one at a time; never fails on a dropped link. */
 async function cacheMissing(urls) {
   const cache = await caches.open(CACHE);
+  const existing = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
   for (const url of urls) {
+    const abs = new URL(url, self.location.href);
+    if (existing.has(abs.pathname)) continue;
     while (Date.now() - lastNavAt < 2500) {
       await new Promise((r) => setTimeout(r, 250));
     }
     try {
-      const abs = new URL(url, self.location.href).href;
-      const req = new Request(url, { cache: isHashedUrl(abs) ? 'default' : 'reload' });
-      if (await cache.match(req, { ignoreSearch: true })) continue;
+      const req = new Request(url, { cache: isHashedUrl(abs.href) ? 'default' : 'reload' });
       const response = await fetch(req);
-      if (response.ok) await cache.put(req, response);
+      if (response.ok) {
+        await cache.put(req, response);
+        existing.add(abs.pathname);
+      }
     } catch {
       // Offline or flaky link: keep playing, retry on the next trigger.
     }
