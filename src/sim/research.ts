@@ -102,16 +102,14 @@ export const reachMore = (state: Knows, kind: BuildingKind): number => sumList(s
 export const comfortMore = (state: Knows, kind: BuildingKind): number => sumList(state, COMFORT_FOR[kind]);
 /** Points of happiness for every home, more after dark. */
 export const happyMore = (state: Knows, night: boolean): number => sumOne(state, 'happy', 'day') + (night ? sumOne(state, 'happy', 'night') : 0);
-/** How much more coins an order or the taxes pay, how much more experience everything gives, or how much more festivals do. */
-export const payMore = (state: Knows, what: 'orders' | 'wishes' | 'taxes' | 'xp' | 'festivals'): number =>
+/** How much more coins an order, a ship or the taxes pay, how much more experience everything gives, or how much more festivals do. */
+export const payMore = (state: Knows, what: 'orders' | 'wishes' | 'ships' | 'festivals' | 'taxes' | 'xp'): number =>
   // What pays for all orders pays for the villagers' wishes too.
   sumOne(state, 'pay', what) + (what === 'wishes' ? sumOne(state, 'pay', 'orders') : 0);
 /** How much more food a fish caught by hand gives. */
 export const catchMore = (state: Knows): number => sumOne(state, 'yield', 'fish');
 /** Rare fish that come by themselves in each season. */
 export const fishEachSeason = (state: Knows): number => sumOne(state, 'fish', 'season');
-/** How much longer a fish that rises at night shows. */
-export const nightFishMore = (state: Knows): number => sumOne(state, 'fish', 'night');
 /** How much more of its price clearing a building gives back. */
 export const refundMore = (state: Knows): number => sumOne(state, 'refund', 'all');
 /** How much more the store holds: of everything, and of one resource on top. */

@@ -26,6 +26,7 @@ import { QUESTS, currentQuest, goalIndex, isEraGoal, regionsOwned } from '../sim
 import { requestsOf, type RequestView } from '../sim/requests';
 import { siteOf, siteOfGoal, siteSpot, takerOf, type SiteKind } from '../sim/sites';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
+import { shipsOf } from '../sim/ships';
 import { happinessTarget } from '../sim/sim';
 import {
   WAGON_H, WAGON_W, canFill, caravanHere, caravanStop, cartSpot, merchantHere, swapError,
@@ -57,8 +58,8 @@ export type GuideStep =
   | { kind: 'tile'; id: number; text: string }
   /** A button in the open building or land panel; a seed button names its crop, a card of the school what it teaches. */
   | { kind: 'panel'; act: string; text: string; crop?: CropKind; tech?: TechKind }
-  /** A button in an open strip: for a wish or the caravan's order, that one's. */
-  | { kind: 'sheet'; act: string; order?: number; what?: Stored; text: string }
+  /** A button in an open strip: for a wish, a ship or the caravan's order, that one's; for a group over the strip, its `tab`. */
+  | { kind: 'sheet'; act: string; order?: number; what?: Stored; tab?: string; text: string }
   /** The strip in the way of the next step: its close button. */
   | { kind: 'close'; text: string }
   /** Wild land for sale: the first of these plots that is in sight, nearest the town hall first. */
@@ -780,17 +781,30 @@ function siteFlow(state: GameState, ctx: GuideContext, kind: SiteKind, what?: St
   return ctx.selected ? null : { kind: 'landmark', ...at, text: `Tap the ${name}` };
 }
 
+/** A ship that takes goods: its card behind the wishes, to the button on it. */
+function shipFlow(ctx: GuideContext, id: number): GuideStep | null {
+  if (ctx.sheet === 'ships') return { kind: 'sheet', act: 'ship', order: id, text: 'Give it' };
+  if (ctx.sheet === 'orders') return { kind: 'sheet', act: 'tab', tab: 'ships', text: 'Tap for ships' };
+  if (ctx.sheet) return null;
+  if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
+  return ctx.selected ? null : { kind: 'tool', tool: 'orders', text: 'A ship wants some' };
+}
+
 /**
- * A store that holds much, to where some of it can be brought: never food the villagers need, nor what the goal is
+ * A store that holds much, to where some of it can be brought, a ship first because it sails on: never food the villagers need, nor what the goal is
  * saving for. While the player learns the village only food, and later: the first wood and stone are for the next building.
  */
 function fullFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const early = learning(state);
   for (const what of STORES) {
     if (state[what] < limitOf(state, what) * (early ? NEARLY_FULL : MUCH) || (early && what !== 'food')) continue;
+    const stays = (n: number): boolean => (what === 'food' ? !hungry(state, n) : !savedFor(state, what, n));
+    const ship = shipsOf(state).find((s) => s.give && s.what === what && stays(s.need));
+    const toShip = ship ? shipFlow(ctx, ship.id) : null;
+    if (toShip) return toShip;
     const site = takerOf(state, what);
     const trip = site ? siteOf(state, site.kind).crates.find((c) => c.what === what)!.now : 0;
-    if (what === 'food' ? hungry(state, trip) : savedFor(state, what, trip)) continue;
+    if (!stays(trip)) continue;
     const step = site && siteFlow(state, ctx, site.kind, what);
     if (step) return step;
   }
@@ -1233,7 +1247,7 @@ function stepKey(step: GuideStep | null): string {
     case 'tile': return `tile:${step.id}`;
     case 'panel': return `panel:${step.act}:${step.crop ?? step.tech ?? ''}`;
     case 'seed': return `seed:${step.crop}`;
-    case 'sheet': return `sheet:${step.act}:${step.order ?? step.what ?? ''}`;
+    case 'sheet': return `sheet:${step.act}:${step.order ?? step.what ?? step.tab ?? ''}`;
     case 'close': return 'close';
     case 'plot': return 'plot';
     case 'wagon': return 'wagon';
@@ -1458,7 +1472,7 @@ export class Guide {
         case 'seed': target = document.querySelector(`#cards [data-crop="${step.crop}"]`); break;
         case 'sheet': {
           // The last enabled one: "Sell all" rather than "Sell 1", the bigger sale to the merchant.
-          const buttons = document.querySelectorAll(`#panel [data-act="${step.act}"]${step.order ? `[data-order="${step.order}"]` : ''}${step.what ? `[data-what="${step.what}"]` : ''}:not([disabled], [aria-disabled])`);
+          const buttons = document.querySelectorAll(`#panel [data-act="${step.act}"]${step.order ? `[data-order="${step.order}"]` : ''}${step.what ? `[data-what="${step.what}"]` : ''}${step.tab ? `[data-tab="${step.tab}"]` : ''}:not([disabled], [aria-disabled])`);
           target = buttons[buttons.length - 1] ?? null;
           break;
         }

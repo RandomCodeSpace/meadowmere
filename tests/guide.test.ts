@@ -11,6 +11,7 @@ import {
 import { firstMaker, laterMaker, orderSource, wishHelp } from '../src/ui/play';
 import { requestsOf, wishSpots } from '../src/sim/requests';
 import { recompute } from '../src/sim/sim';
+import { makeShip } from '../src/sim/ships';
 import { bringTo, takerOf } from '../src/sim/sites';
 import { cartSpot } from '../src/sim/trade';
 import { activeFish, fishNear, type Fish } from '../src/sim/water';
@@ -180,6 +181,19 @@ describe('the hand while the goal waits', () => {
     ask(state, 'food', 2);
     expect(handStep(state, none)).toMatchObject({ kind: 'tool', tool: 'orders' });
     expect(handStep(state, { ...none, sheet: 'orders' })).toEqual({ kind: 'sheet', act: 'fill', order: state.requests.slots[0]!.request!.id, text: 'Give it' });
+  });
+
+  it('keeps the wood for the building the goal asks for', () => {
+    const { state } = waiting();
+    for (const b of state.buildings) if (b.kind === 'field') b.crop ??= { kind: 'wheat', plantedAt: state.time };
+    state.stats.filled = 1;
+    state.coins = 0;
+    state.quest = QUESTS.findIndex((q) => q.id === 'barn');
+    ask(state, 'wood', 5);
+    state.wood = BUILDINGS.barn.wood! + 4;
+    expect(handStep(state, none)).not.toMatchObject({ tool: 'orders' });
+    state.wood++;
+    expect(handStep(state, none)).toMatchObject({ kind: 'tool', tool: 'orders' });
   });
 
   it('keeps something to eat: wheat before slow crops, and no wish that would empty the store', () => {
@@ -751,6 +765,31 @@ describe('the hand and a store that is nearly full', () => {
     expect(handStep(state, none)).toBeNull();
     state.wood = limitOf(state, 'wood');
     expect(handStep(state, open)).toMatchObject({ act: 'bring', what: 'wood' });
+  });
+
+  it('leads to a ship that takes it before anything else, to the end', () => {
+    const state = city();
+    insertBuilding(state, 'tower_of_light', TOWNHALL_X + 8, TOWNHALL_Y + 8);
+    state.food = limitOf(state, 'food') * 0.8;
+    expect(handStep(state, none)).toMatchObject({ kind: 'landmark' });
+    let ship = makeShip(state);
+    while (ship?.what !== 'food') ship = makeShip(state);
+    state.ships.slots[0]!.ship = ship;
+    const ctx = { ...none };
+    expect(handStep(state, ctx)).toMatchObject({ kind: 'tool', tool: 'orders' });
+    tap({ state, ctx }, handStep(state, ctx)!);
+    expect(handStep(state, ctx)).toMatchObject({ kind: 'sheet', act: 'tab', tab: 'ships' });
+    tap({ state, ctx }, handStep(state, ctx)!);
+    expect(handStep(state, ctx)).toMatchObject({ kind: 'sheet', act: 'ship', order: ship.id });
+    // With the crates of the work open, those come first.
+    expect(handStep(state, { ...none, sheet: 'landmark' })).toMatchObject({ act: 'bring', what: 'food' });
+    const { food } = state;
+    tap({ state, ctx }, handStep(state, ctx)!);
+    expect(state.food).toBe(food - ship.need);
+    // Food the villagers need stays.
+    state.ships.slots[0]!.ship = { ...ship, id: ship.id + 1 };
+    state.population = Math.ceil((state.food - ship.need) / 10) + 1;
+    expect(handStep(state, none)).not.toMatchObject({ kind: 'tool', tool: 'orders' });
   });
 
   it('never brings away the wood the goal is saving for, nor food the villagers need', () => {

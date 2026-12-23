@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, ERAS } from '../src/sim/defs';
+import { makeShip } from '../src/sim/ships';
 import { openSites, type SiteKind } from '../src/sim/sites';
 import { recompute } from '../src/sim/sim';
 import { defNow, insertBuilding, limitOf, newGame, townHall, type GameState } from '../src/sim/state';
@@ -12,6 +13,7 @@ import { LandmarkView } from '../src/ui/landmark';
 import { OrdersView, type StallHost } from '../src/ui/orders';
 import type { Panel, PanelView, Parts } from '../src/ui/panel';
 import { priceOf } from '../src/ui/resources';
+import { ShipsView } from '../src/ui/ships';
 import { ask, askFor } from './helpers';
 
 /** The words on each button with this action, in the strip as the view writes it. */
@@ -53,6 +55,17 @@ describe('the hand has words only where the button has none', () => {
     const raise = buttons(new HallView(townHall(state)!, '', {}, { mark: () => undefined } as unknown as HallHandlers), state, 'upgrade');
     expect(raise[0]).toMatch(/^Raise/);
     expect(saysItself(raise[0]!)).toBe(true);
+  });
+
+  it('leaves the card of a ship to its own words, goods to give or something to do', () => {
+    const state = village(4);
+    for (const goods of [true, false]) {
+      let ship = makeShip(state);
+      while (!ship || !!ship.what !== goods) ship = makeShip(state);
+      state.ships.slots[0]!.ship = ship;
+      expect(buttons(new ShipsView({} as StallHost), state, 'ship')).toEqual([goods ? 'Give' : 'Show me']);
+    }
+    for (const text of ['Give', 'Show me']) expect(saysItself(text)).toBe(true);
   });
 
   it('speaks for the crates of a landmark and of a Great Work, but not for “Choose a place”', () => {

@@ -8,6 +8,7 @@ import { assignCrop } from '../src/sim/hands';
 import { currentQuest } from '../src/sim/quests';
 import { startResearch } from '../src/sim/research';
 import { giveRequest } from '../src/sim/requests';
+import { giveShip } from '../src/sim/ships';
 import { step } from '../src/sim/sim';
 import { bringTo, siteOf, siteOfGoal, takerOf } from '../src/sim/sites';
 import {
@@ -96,8 +97,10 @@ export function tap(p: Pick<Follower, 'state' | 'ctx'>, s: GuideStep): void {
       break;
     }
     case 'sheet': {
+      if (s.act === 'tab') { ctx.sheet = s.tab!; break; }
       if (s.act === 'merchant-swap') swapWithMerchant(state);
       else if (s.act === 'bring') bringLoad(state, s);
+      else if (s.act === 'ship') giveShip(state, s.order!);
       // The strip of wishes has the caravan's order too.
       else if (!giveRequest(state, s.order!)) fillOrder(state, s.order!);
       ctx.sheet = null;

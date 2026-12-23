@@ -2,7 +2,7 @@
 // each finished one gives, the goals, the villagers who walk out, and saves.
 import { describe, expect, it } from 'vitest';
 import {
-  BASE_STORAGE, BUILDINGS, DAY_SECONDS, ERAS, FISH, LANDMARKS, LANDMARK_KINDS, LANDMARK_WORKERS, LANDMARK_XP, MAP_H, MAP_W, SEASON_DAYS, TECHS, TECH_ORDER, TRIP_MIN,
+  BASE_STORAGE, BUILDINGS, DAY_SECONDS, ERAS, FESTIVAL_HAPPINESS, FESTIVAL_ORDER, FESTIVAL_POINTS, FISH, LANDMARKS, LANDMARK_KINDS, LANDMARK_WORKERS, LANDMARK_XP, MAP_H, MAP_W, SEASON_DAYS, TECHS, TECH_ORDER, TRIP_MIN,
   type LandmarkKind,
 } from '../src/sim/defs';
 import {
@@ -10,13 +10,13 @@ import {
 } from '../src/sim/landmarks';
 import { places } from '../src/sim/places';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
-import { catchMore, fishEachSeason, happyMore, improveTime, nightFishMore, payMore, storeMore, timeShare, yieldMore } from '../src/sim/research';
+import { festivity, stepFestivals } from '../src/sim/festivals';
+import { shipMore } from '../src/sim/ships';
+import { catchMore, fishEachSeason, happyMore, improveTime, payMore, storeMore, timeShare, yieldMore } from '../src/sim/research';
 import { decodeBackup, deserialize, encodeBackupSync, serialize, type SaveData } from '../src/sim/save';
 import { recompute, step, taxesPerSecond } from '../src/sim/sim';
 import { emptyState, insertBuilding, limitOf, newGame, placeBuilding, refreshCapacity, type GameState } from '../src/sim/state';
 import { spawnCitizen } from '../src/sim/citizens';
-import { activeFish, type Fish } from '../src/sim/water';
-import { dayPhase, timeOfDay } from '../src/sim/weather';
 import { pass } from './helpers';
 
 const FILES = import.meta.glob<string>('./fixtures/before-research-*.json', { query: '?raw', import: 'default', eager: true });
@@ -223,25 +223,26 @@ describe('what a finished one gives', () => {
     expect(improveTime(done, 'cottage_2')).toBe(improveTime(without, 'cottage_2'));
   });
 
-  it('lets fish bite longer by the light of the lighthouse, at night only', () => {
-    const [without, done] = pair('old_lighthouse');
-    expect(nightFishMore(without)).toBe(0);
-    expect(nightFishMore(done)).toBe(LANDMARKS.old_lighthouse.gift.effect.by);
-    // Two ponds and a full day of looking: more fish show at night, the same by day.
-    const seen = { night: [0, 0], day: [0, 0] };
-    [without, done].forEach((s, which) => {
-      for (let y = 40; y < 44; y++) for (let x = 60; x < 72; x++) s.water[y * MAP_W + x] = 1;
-      s.waterRev++;
-      const fish: Fish[] = [];
-      for (let t = 0; t < 4 * DAY_SECONDS; t += 3) {
-        s.time = t;
-        const phase = dayPhase(timeOfDay(s));
-        if (phase === 'night' || phase === 'day') seen[phase][which]! += activeFish(s, fish);
-      }
+  it('lifts homes and fills the basket of a festival by a fifth more with the stone circle', () => {
+    const [without, done] = pair('stone_circle');
+    const more = 1 + LANDMARKS.stone_circle.gift.effect.by;
+    const [plain, gifted] = [without, done].map((state) => {
+      // Every decoration is won, and the bar of the season is full: a basket comes.
+      state.festivals.won = [...FESTIVAL_ORDER];
+      state.festivals.bars.fill(FESTIVAL_POINTS);
+      stepFestivals(state);
+      const event = state.events.find((e) => e.type === 'festival');
+      return { count: event?.type === 'festival' ? event.basket!.count : 0, glad: festivity(state) };
     });
-    expect(seen.night[0]).toBeGreaterThan(0);
-    expect(seen.night[1]! / seen.night[0]!).toBeGreaterThan(1.1);
-    expect(seen.day[1]).toBe(seen.day[0]);
+    expect(gifted!.glad).toBeCloseTo(FESTIVAL_HAPPINESS * more, 9);
+    expect(plain!.glad).toBe(FESTIVAL_HAPPINESS);
+    expect(plain!.count).toBeGreaterThan(0);
+    expect(Math.abs(gifted!.count - plain!.count * more)).toBeLessThanOrEqual(1);
+  });
+
+  it('brings ships that give more to the light of the lighthouse', () => {
+    const [without, done] = pair('old_lighthouse');
+    expect(shipMore(done) - shipMore(without)).toBeCloseTo(LANDMARKS.old_lighthouse.gift.effect.by, 9);
   });
 
   it('brings one rare fish each season into the fish book, a new kind first', () => {

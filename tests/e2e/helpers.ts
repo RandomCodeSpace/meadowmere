@@ -22,7 +22,7 @@ export interface GameHandle {
   glide: unknown;
   advance(seconds: number): void;
   save(): void;
-  renderer: { groundToScreen(x: number, y: number, height?: number): { x: number; y: number } };
+  renderer: { groundToScreen(x: number, y: number, height?: number): { x: number; y: number }; shipPlaces(state: GameState): { x: number; y: number }[] };
   /** Page position (what a finger touches) of a ground point; follows the stage's turn on an upright screen. */
   pagePoint(x: number, y: number, height?: number): { x: number; y: number };
 }

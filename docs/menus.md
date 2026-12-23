@@ -30,12 +30,13 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 |---|---|
 | the town hall | in the first minutes only one sentence; then the next hall: one tile per group with its count, villagers, happiness, level and the price |
 | the school | what it teaches, see below |
-| the goal's flag | what the village asks for now and what villagers wish for, with the season's festival last, each with "Go", or "Give" when the goods are there (a new player's flag shows the way at once) |
+| the goal's flag | what the village asks for now and what villagers wish for, with the ships that want something and the season's festival last, each with "Go", or "Give" when the goods are there (a new player's flag shows the way at once) |
 | a villager with a letter | the wishes, theirs first: what each asks for, what it brings, and "Give" or "Show me" |
 | the level | the season, the coming weather, what grows faster and slower now |
 | the face | happiness: what lifts it and which need falls short |
 | the gear | Settings: Play, Looks, Village and Cloud. Five quick taps on the version in Looks bring out the cards for testing (phone check, frame meter, crowd test, test page) |
-| the clipboard | what villagers wish for, a caravan's order first; over the strip the season's festival, the merchant while he is here and the fish book |
+| the clipboard | what villagers wish for, a caravan's order first; over the strip the ships while one wants something, the season's festival, the merchant while he is here and the fish book |
+| the sign over a ship | the ships that want something, that one first: its name, what it asks for (with what there is only while that is too little), what it gives, how long it waits, and "Give" or "Show me" |
 | the map | the whole world, see below |
 | a landmark or a Great Work, or its sign | the camera glides there: its steps, the goods it takes and the gift, see below |
 | something small in the village | a label straight over it |
@@ -86,10 +87,11 @@ nearest free spot (`spread` in `src/ui/map.ts`), never on each other or on a but
   caravan, a full store, an old place or a Great Work that goods can be brought to, ripe crops, full pens, what homes miss, work that goes on. Only what is on the screen counts.
 - From high up only wishes and trade show. While the town hall's strip is open, only the marks of what is behind.
 - **A wish is a bubble**, twice as large and warmer than the round signs, with the picture of what is wanted, and a green
-  tick when it can be given now. Its card in the strip has the same bubble, the villager's name and their words.
+  tick when it can be given now. Its card in the strip has the same bubble, the villager's name and their words. A ship
+  that wants something has the same bubble over it and the same card, with the ship's name.
 - **A full store** says so twice and nowhere else: its number in coral with a soft pulse, and one box over the barn (the
   hall before there is one). A tap on either opens the same strip: one sentence and one button (`roomHelp` in
-  `src/ui/play.ts`). It names what can use some of it now, a wish, an old place or a Great Work (or that one waits for its place), or a better building;
+  `src/ui/play.ts`). It names what can use some of it now, a wish, a ship, an old place or a Great Work (or that one waits for its place), or a better building;
   else what makes room, the barn. A field or a workplace that waits has "Make room" in place of its own button, to the same strip.
 
 ## Labels in the village
@@ -120,7 +122,7 @@ it once fell silent. So a step is only given when the one after it exists too (`
   that allows (`leadTo` in `src/main.ts`, `besideHall`).
 - It points at the part of a building that shows: behind a higher roof that is further up or to a side (`pointOn` in the renderer).
 - "Show me" on a wish brings the map to the home and leads to the end of that wish before anything else (`GuideContext.wish`).
-- When a store is seven tenths full and the goal waits, it leads to the old place or the Great Work that can take the goods,
+- When a store is seven tenths full and the goal waits, it leads to a ship that takes some, or else to the old place or the Great Work that can take the goods,
   and to the crate there (`fullFlow`); or to a place for a Great Work that has none yet. In the first age only food goes there, from
   nine tenths on. What the goal is saving for stays, and so does the villagers' food for five minutes.
 - With a Great Work in hand the camera goes to the free ground nearest to the hall, green tiles show where it fits, and the
@@ -143,7 +145,7 @@ but the one the player asked to be shown, and collects what the goal is short of
 most five words. It shows at once to a player who follows it, and after a pause to one who does not. When what it points
 at is out of sight, it points at the goal, which leads there. It stands right at a card, in front of the tabs.
 `tests/follow.test.ts` plays a player who does only what the hand says, and `tests/hand-to-town.test.ts` follows it as far as the Town.
-`tests/late-hand.test.ts` follows it in two late cities: between two things done it never points at the same thing twice.
+`tests/late-hand.test.ts` and, by taps on the screen, `tests/e2e/late-hand.spec.ts` follow it in two late cities: between two things done it never points at the same thing twice.
 A new goal that is not about one building needs its case in `guideStep`, and in `goalPrice` when it costs something.
 
 ## Small moments
