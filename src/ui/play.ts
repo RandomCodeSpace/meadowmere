@@ -1,11 +1,11 @@
 // Player-facing choices and hints. No DOM or layout, so any menu can use them.
-import { BUILDINGS, CROPS, CROP_ORDER, LANDMARKS, MAX_LEVEL, REQUESTS, SEASONS, WEATHER, isKind, type BuildingKind, type LandmarkKind, type Stored } from '../sim/defs';
+import { BUILDINGS, CROPS, CROP_ORDER, MAX_LEVEL, REQUESTS, SEASONS, WEATHER, isKind, type BuildingKind, type Stored } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
-import { landmarkError, nextLandmark, nextStep } from '../sim/landmarks';
 import { storeKeeper } from '../sim/places';
 import { requestsOf } from '../sim/requests';
 import { makersOf } from '../sim/resources';
 import { cropsIn } from '../sim/seasons';
+import { takerOf, type SiteKind } from '../sim/sites';
 import { atBuildLimit, givesOf, improvementCost, improvementRefund, isReady, onWildLand, refundOf, townHall, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
 import { forecast, seasonAt, seasonDay, spellAt, spellWind, weatherAt } from '../sim/weather';
 
@@ -61,12 +61,12 @@ export function wishHelp(state: GameState, id: number): { give?: true; building?
   }
 }
 
-/** Something that can be paid right now and uses some of what the store is full of: a wish, the next step of a landmark, or a better building. */
+/** Something that can be paid right now and uses some of what the store is full of: a wish, a landmark or a Great Work, or a better building. */
 function useFor(state: GameState, what: Stored): Room | null {
   const wish = requestsOf(state).find((w) => w.give && w.what === what);
   if (wish) return { text: 'Your store is full. A villager wishes for some.', wish: wish.id };
-  const old = nextLandmark(state);
-  if (old && landmarkError(state, old) === null && nextStep(state, old)!.cost.what === what) return { text: `Your store is full. Restore the ${LANDMARKS[old].name}.`, landmark: old };
+  const site = takerOf(state, what);
+  if (site) return { text: `Your store is full. ${site.place ? 'Choose a place for' : 'Bring some to'} the ${site.name}.`, site: site.kind };
   if (what === 'food') return null;
   // The one that takes the most of it. The barn comes after all of these: it makes room, but uses little.
   const takes = (b: Building): number => improvementCost(state, b.kind)[what];
@@ -76,7 +76,7 @@ function useFor(state: GameState, what: Stored): Room | null {
   return { text: `Your store is full. Improve the ${BUILDINGS[better.kind].name.toLowerCase()}.`, show: better };
 }
 
-interface Room { text: string; improve?: Building; build?: BuildingKind; show?: Building; wish?: number; landmark?: LandmarkKind }
+interface Room { text: string; improve?: Building; build?: BuildingKind; show?: Building; wish?: number; site?: SiteKind }
 
 /** What helps when the store is full of something: using it, else what makes room. In a few words, and what to open or build for it, or nothing. */
 export function roomHelp(state: GameState, what: Stored): Room {

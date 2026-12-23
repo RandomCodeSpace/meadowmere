@@ -5,10 +5,11 @@
 import { BUILD_GROUPS } from '../src/sim/categories';
 import { BUILDINGS, MAP_H, MAP_W, isKind, type BuildingKind } from '../src/sim/defs';
 import { assignCrop } from '../src/sim/hands';
-import { nextLandmark, startRestoring } from '../src/sim/landmarks';
+import { currentQuest } from '../src/sim/quests';
 import { startResearch } from '../src/sim/research';
 import { giveRequest } from '../src/sim/requests';
 import { step } from '../src/sim/sim';
+import { bringTo, siteOf, siteOfGoal, takerOf } from '../src/sim/sites';
 import {
   buyPlot, collectProduce, cropStage, harvestCrop, markCanal, placeBuilding, placementError, plantCrop, produceReady, removeBuilding, upgradeBuilding, waitsForRoom, type GameState,
 } from '../src/sim/state';
@@ -41,6 +42,13 @@ function freePlace(state: GameState, kind: BuildingKind, near: { x: number; y: n
     }
   }
   return best;
+}
+
+/** A tap on the crate the hand points at, in the strip of the place it led to. Returns how much was brought. */
+export function bringLoad(state: GameState, what: GuideStep & { kind: 'sheet' }): number {
+  const kind = what.what ? takerOf(state, what.what)?.kind : siteOfGoal(state, currentQuest(state)?.quest);
+  if (!kind) return 0;
+  return bringTo(state, kind, what.what ?? siteOf(state, kind).crates.filter((c) => c.now > 0).at(-1)!.what);
 }
 
 /** Does what the guide points at. */
@@ -89,7 +97,7 @@ export function tap(p: Pick<Follower, 'state' | 'ctx'>, s: GuideStep): void {
     }
     case 'sheet': {
       if (s.act === 'merchant-swap') swapWithMerchant(state);
-      else if (s.act === 'restore') startRestoring(state, nextLandmark(state)!);
+      else if (s.act === 'bring') bringLoad(state, s);
       // The strip of wishes has the caravan's order too.
       else if (!giveRequest(state, s.order!)) fillOrder(state, s.order!);
       ctx.sheet = null;
@@ -108,7 +116,8 @@ export function tap(p: Pick<Follower, 'state' | 'ctx'>, s: GuideStep): void {
   }
 }
 
-const putAway = (ctx: GuideContext): void => { Object.assign(ctx, { tool: { type: 'none' }, selected: null, sheet: null, plot: null, label: false }); };
+/** Puts down what is in hand and closes what is open. */
+export const putAway = (ctx: GuideContext): void => { Object.assign(ctx, { tool: { type: 'none' }, selected: null, sheet: null, plot: null, label: false }); };
 
 /** Lets a second of play go by, with a tap when it is time for one. Returns what the guide points at. */
 export function follow(p: Follower): GuideStep | null {

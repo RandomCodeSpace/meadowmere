@@ -15,6 +15,7 @@ import { giveRequest, requestsOf, wishSpots } from '../src/sim/requests';
 import { swapWithMerchant } from '../src/sim/trade';
 import { catchFish, collectBatch, fishNear } from '../src/sim/water';
 import { handStep, siteFor, type GuideContext, type GuideStep } from '../src/ui/guide';
+import { bringLoad } from './follower';
 import { pass } from './helpers';
 
 const MINUTES = 15;
@@ -73,11 +74,13 @@ function obey(state: GameState, ctx: GuideContext, step: GuideStep): void {
       else throw new Error(`the hand points at ${step.act}`);
       return rest();
     case 'sheet':
-      if (step.act === 'fill') expect(giveRequest(state, step.order!)).toBeTruthy();
+      if (step.act === 'bring') expect(bringLoad(state, step)).toBeGreaterThan(0);
+      else if (step.act === 'fill') expect(giveRequest(state, step.order!)).toBeTruthy();
       else swapWithMerchant(state);
       return;
     case 'plot': rest(); ctx.plot = step.plots[0]!; return;
     case 'wagon': rest(); ctx.sheet = 'merchant'; return;
+    case 'landmark': rest(); ctx.sheet = 'landmark'; return;
     case 'fish': rest(); expect(catchFish(state, fishNear(state, step.at[0]!.x, step.at[0]!.y, 1)!.place)).toBeTruthy(); return;
     case 'label': expect(removeBuilding(state, ctx.label as number)).toBeTruthy(); return rest();
   }

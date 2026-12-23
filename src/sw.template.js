@@ -20,15 +20,15 @@ const KNOWN = new Set(
 /** True when a URL carries a content hash in its filename (immutable across releases). */
 function isHashedUrl(absUrl) {
   const path = new URL(absUrl).pathname;
-  return /\/(?:assets\/[^/]+-[A-Za-z0-9_-]{6,}\.(?:js|css)|(?:models-(?:base|a[1-7]|landmarks)|land)\.[0-9a-f]{8}\.bin|thumbs\/[^/]+\.[0-9a-f]{8}\.png)$/.test(path);
+  return /\/(?:assets\/[^/]+-[A-Za-z0-9_-]{6,}\.(?:js|css)|(?:models-(?:base|a[1-7]|landmarks|tower_of_light|wind_garden|sky_lift)|land)\.[0-9a-f]{8}\.bin|thumbs\/[^/]+\.[0-9a-f]{8}\.png)$/.test(path);
 }
 
 /** Logical identity of an age asset, ignoring its content hash, so updates match older caches. */
 function logicalAgeKey(absUrl) {
   const path = new URL(absUrl).pathname;
-  const mModel = /\/(models-(?:a[2-7]|landmarks))(?:\.[0-9a-f]{8})?\.bin$/.exec(path);
+  const mModel = /\/(models-(?:a[2-7]|landmarks|tower_of_light|wind_garden|sky_lift))(?:\.[0-9a-f]{8})?\.bin$/.exec(path);
   if (mModel) return `${mModel[1]}.bin`;
-  const mThumb = /\/(thumbs\/(?:[^/]+_a[2-7]|[a-z_]+_[0-3]))(?:\.[0-9a-f]{8})?\.png$/.exec(path);
+  const mThumb = /\/(thumbs\/(?:[^/]+_a[2-7]|[a-z_]+_[0-3]|(?:tower_of_light|wind_garden|sky_lift)_[1-8]))(?:\.[0-9a-f]{8})?\.png$/.exec(path);
   if (mThumb) return `${mThumb[1]}.png`;
   return null;
 }

@@ -2,15 +2,16 @@
 // Pure rules over the game state; what it looks like is checked in tests/e2e.
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, CROPS, CROP_ORDER, ERAS, FISH_ORDER, MAP_W, REQUEST_NEAR, RESOURCE_INFO, TECHS, TECH_ORDER, type BuildingKind } from '../src/sim/defs';
+import { BUILDINGS, CROPS, CROP_ORDER, ERAS, FISH_ORDER, LANDMARKS, LANDMARK_KINDS, MAP_W, REQUEST_NEAR, RESOURCE_INFO, TECHS, TECH_ORDER, type BuildingKind } from '../src/sim/defs';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
 import {
-  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, refreshCapacity, improvementCost, insertBuilding, removeBuilding, xpForLevel, townHall, upgradeBuilding,
+  TOWNHALL_X, TOWNHALL_Y, defNow, landError, landPrice, limitOf, markCanal, newGame, placeBuilding, plotIndex, plantCrop, refreshCapacity, improvementCost, insertBuilding, removeBuilding, xpForLevel, townHall, upgradeBuilding,
   buildLimit, type Building, type GameState,
 } from '../src/sim/state';
 import { orderSource } from '../src/ui/play';
 import { requestsOf, wishSpots } from '../src/sim/requests';
 import { recompute } from '../src/sim/sim';
+import { bringTo, takerOf } from '../src/sim/sites';
 import { cartSpot } from '../src/sim/trade';
 import { activeFish, fishNear, type Fish } from '../src/sim/water';
 import { keyTechs, learn, startResearch } from '../src/sim/research';
@@ -620,6 +621,85 @@ describe('the guide for what the school teaches', () => {
     expect(guideStep(state, none)).toMatchObject({ kind: 'tile', id: field.id });
     expect(guideStep(state, { ...none, selected: field })).toMatchObject({ kind: 'panel', act: 'assign', crop: 'wheat' });
     expect(goalWaiting(state)).toContain('Plant a crop');
+  });
+});
+
+describe('the hand and a store that is nearly full', () => {
+  /** An Electric City with nothing else to do for the hand: the goal waits, and nobody wishes for anything. */
+  function city(): GameState {
+    const state = newGame(7);
+    state.owned.fill(1);
+    state.level = 20;
+    townHall(state)!.kind = ERAS[4]!.hall;
+    state.rev++;
+    state.landmarks = Object.fromEntries(LANDMARK_KINDS.map((kind) => [kind, LANDMARKS[kind].steps.length]));
+    refreshCapacity(state);
+    recompute(state);
+    state.quest = QUESTS.length;
+    for (const slot of state.requests.slots) slot.request = null;
+    state.food = state.wood = state.stone = 0;
+    return state;
+  }
+
+  it('leads to the place of a Great Work, to the work, and to the crate for what is full', () => {
+    const state = city();
+    expect(handStep(state, none)).toBeNull();
+    state.food = limitOf(state, 'food') * 0.69;
+    expect(handStep(state, none)).toBeNull();
+    // After the first age a store need not be nearly full.
+    state.food = limitOf(state, 'food') * 0.71;
+    expect(handStep(state, none)).toMatchObject({ kind: 'tool', tool: 'build', building: 'tower_of_light' });
+    expect(handStep(state, building('tower_of_light'))).toMatchObject({ kind: 'place', building: 'tower_of_light' });
+    const at = handStep(state, building('tower_of_light')) as GuideStep & { kind: 'place' };
+    const spot = siteFor(state, at)!;
+    expect(placeBuilding(state, 'tower_of_light', spot.x, spot.y)).not.toBeNull();
+    expect(handStep(state, none)).toMatchObject({ kind: 'landmark', text: 'Tap the Tower of Light' });
+    const open = { ...none, sheet: 'landmark' };
+    expect(handStep(state, open)).toEqual({ kind: 'sheet', act: 'bring', what: 'food', text: 'Tap to bring it' });
+    expect(bringTo(state, 'tower_of_light', 'food')).toBeGreaterThan(0);
+    // The store has room again: the hand rests.
+    expect(handStep(state, open)).toBeNull();
+    expect(handStep(state, none)).toBeNull();
+    state.wood = limitOf(state, 'wood');
+    expect(handStep(state, open)).toMatchObject({ act: 'bring', what: 'wood' });
+  });
+
+  it('never brings away the wood the goal is saving for, nor food the villagers need', () => {
+    const state = city();
+    insertBuilding(state, 'tower_of_light', TOWNHALL_X + 8, TOWNHALL_Y + 8);
+    // A building is the goal, coins are what it waits for, and its wood lies in a store that holds much.
+    const goal = QUESTS.findIndex((q) => q.building && !q.waits && q.progress(state)[0] < q.progress(state)[1] && (defNow(state, q.building).wood ?? 0) > 0);
+    expect(goal).toBeGreaterThan(-1);
+    state.wood = limitOf(state, 'wood');
+    expect(state.wood).toBeGreaterThan(0);
+    expect(takerOf(state, 'wood')).toMatchObject({ kind: 'tower_of_light' });
+    expect(handStep(state, none)).toMatchObject({ kind: 'landmark' });
+    state.quest = goal;
+    state.coins = 0;
+    expect(currentQuest(state)?.quest).toBe(QUESTS[goal]);
+    // The first step takes little: enough stays for the goal. The last would take all of three quarters of a store.
+    expect(handStep(state, none)).toMatchObject({ kind: 'landmark' });
+    state.works.tower_of_light = { step: 7, done: 0, brought: { food: 0, wood: 0, stone: 0 } };
+    state.wood = limitOf(state, 'wood') * 0.75;
+    expect(takerOf(state, 'wood')).toMatchObject({ kind: 'tower_of_light' });
+    expect(handStep(state, none)?.kind).not.toBe('landmark');
+    state.quest = QUESTS.length;
+    expect(handStep(state, none)).toMatchObject({ kind: 'landmark' });
+    // Food is for the villagers first: what stays after a trip is still enough by the hand's own measure.
+    state.wood = 0;
+    state.population = Math.floor(limitOf(state, 'food') / 20);
+    state.food = limitOf(state, 'food') * 0.9;
+    expect(handStep(state, none)).toMatchObject({ kind: 'landmark' });
+    expect(bringTo(state, 'tower_of_light', 'food')).toBeGreaterThan(0);
+    expect(state.food).toBeGreaterThanOrEqual(state.population * 10);
+  });
+
+  it('leaves the wood of the first age for the next building', () => {
+    const state = newGame(7);
+    state.quest = QUESTS.findIndex((q) => q.id === 'pop12');
+    state.wood = limitOf(state, 'wood');
+    expect(takerOf(state, 'wood')).toMatchObject({ kind: 'hollow_tree' });
+    expect(handStep(state, none)?.kind).not.toBe('landmark');
   });
 });
 

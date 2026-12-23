@@ -5,14 +5,15 @@
 // nothing pays its experience or its goal twice.
 
 import {
-  BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, LANDMARKS, LANDMARK_KINDS, LEAVE_SECONDS, MAX_LEVEL, REFUND, REQUESTS, REQUEST_MINUTE_BASE,
+  BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, GREAT_WORKS, LANDMARKS, LANDMARK_KINDS, LEAVE_SECONDS, MAX_LEVEL, REFUND, REQUESTS, REQUEST_MINUTE_BASE,
   REQUEST_MINUTE_PER_LEVEL, STORES, TREE_REGROW_SECONDS,
   VALUE, isKind, type BuildingDef, type BuildingKind, type Stored,
   FESTIVAL_ORDER,
 } from '../../src/sim/defs';
 import { payLevel } from '../../src/sim/eras';
 import { finishDig } from '../../src/sim/citizens';
-import { FINISHED, startRestoring } from '../../src/sim/landmarks';
+import { bringToWork } from '../../src/sim/greatworks';
+import { FINISHED, bringToLandmark } from '../../src/sim/landmarks';
 import { QUESTS, checkQuests } from '../../src/sim/quests';
 import { refundText } from '../../src/sim/resources';
 import { deserialize, serialize, type SaveData } from '../../src/sim/save';
@@ -473,27 +474,32 @@ export function runLoopholeHunt(
     }
   }
 
-  // ---- 13. Landmarks: a step is paid once and done once, and a rare fish comes once a season ----------------------------------------
+  // ---- 13. Landmarks and Great Works: they take what they say, once, and a rare fish comes once a season ----------------------------
   {
     const s = rich(last.save);
     s.landmarks = {};
+    s.works = {};
     s.restoring = null;
     s.quest = QUESTS.length;
     s.goalsPaid = QUESTS.map((q) => q.id);
-    for (const kind of LANDMARK_KINDS) {
-      const price = LANDMARKS[kind].steps[0];
-      const before = worthOf(s);
-      startRestoring(s, kind);
-      const paid = before - worthOf(s);
-      const cost = price.coins + price.cost.amount * VALUE[price.cost.what];
-      if (Math.abs(paid - cost) > 0.01) {
-        add({ id: `landmark_price_${kind}`, category: 'landmarks', kind: paid < cost ? 'gain' : 'loss', severity: 'high', stateLabel: last.label, title: `${LANDMARKS[kind].name} costs something else than it says`, steps: ['start it'], amounts: `${paid.toFixed(1)} for ${cost.toFixed(1)}` });
-      }
-      // A second start while it runs, or a save and a load in the middle, gives nothing.
-      probe(s, `landmark_twice_${kind}`, 'landmarks', last.label, [`start ${kind}`, 'start it again', 'save and load'], () => {
-        startRestoring(s, kind);
+    const sites = [
+      ...LANDMARK_KINDS.map((kind) => ({ kind, step: LANDMARKS[kind].steps[0], bring: (at: GameState, what: Stored) => bringToLandmark(at, kind, what), brought: (at: GameState) => at.restoring?.brought })),
+      { kind: 'wind_garden', step: GREAT_WORKS.wind_garden.steps[0]!, bring: (at: GameState, what: Stored) => bringToWork(at, 'wind_garden', what), brought: (at: GameState) => at.works.wind_garden?.brought },
+    ];
+    for (const { kind, step, bring, brought } of sites) {
+      const has = Object.fromEntries(STORES.map((what) => [what, s[what]])) as Record<Stored, number>;
+      const coins = s.coins;
+      // Brought again and again, with a save and a load in between, no more goes over than it takes, and nothing comes back.
+      probe(s, `landmark_goods_${kind}`, 'landmarks', last.label, [`bring all it takes to ${kind}`, 'save and load', 'bring it again'], () => {
+        for (let n = 0; n < 40; n++) {
+          for (const what of STORES) bring(s, what);
+          for (const what of STORES) s[what] = has[what];
+        }
+        for (const what of STORES) if ((brought(s)?.[what] ?? 0) !== (step.goods[what] ?? 0)) throw new Error(`${kind} took ${brought(s)?.[what]} ${what} for ${step.goods[what]}`);
         const again = load(serialize(s, 0));
-        if (again.restoring?.kind !== kind || again.restoring.done !== s.restoring!.done) throw new Error(`${kind} is lost in a save`);
+        if (JSON.stringify(brought(again)) !== JSON.stringify(brought(s))) throw new Error(`${kind} is lost in a save`);
+        for (const what of STORES) if (bring(again, what) > 0) throw new Error(`${kind} takes ${what} twice`);
+        if (s.coins !== coins) throw new Error(`${kind} moves coins`);
       });
       s.restoring = null;
     }

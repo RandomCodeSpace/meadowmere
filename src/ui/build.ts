@@ -9,8 +9,9 @@ import {
   BUILDINGS, BUILD_LIMITS, CROPS, CROP_ORDER, ERAS, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type CropKind,
 } from '../sim/defs';
 import { regionEra } from '../sim/eras';
+import { isGreatWork } from '../sim/greatworks';
 import { cropTag } from '../sim/seasons';
-import { atBuildLimit, buildLimit, buildingCount, defNow, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
+import { atBuildLimit, buildLimit, buildingCount, canPutUp, defNow, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
 import { seasonAt } from '../sim/weather';
 import { withA } from '../sim/words';
 import { $, escapeHtml, forget, formatTime, number, setAttr, setHtml, toggle } from './dom';
@@ -170,11 +171,14 @@ export class BuildStrip {
     this.rowKey = '';
   }
 
-  /** The card a group opens on: the one last picked there, else its first open card, else its first. */
+  /** The card a group opens on: the one last picked there, else a Great Work that waits for its place, else its first open card, else its first. */
   private kindFor(group: GroupId): BuildingKind {
     const last = this.lastKind[group];
     const state = this.state;
-    if (last && state && !atBuildLimit(state, last)) return last;
+    // What is put up only once has no card any more when it stands.
+    if (last && state && !atBuildLimit(state, last) && (!BUILDINGS[last].gift || canPutUp(state, last))) return last;
+    const work = state && group === 'pretty' && toPutUp(state).find(isGreatWork);
+    if (work) return work;
     const kinds = BUILD_GROUPS.find((g) => g.id === group)!.kinds;
     return (state && kinds.find((kind) => kindOpen(state, kind) && !atBuildLimit(state, kind))) || last || kinds[0]!;
   }
@@ -260,7 +264,7 @@ export class BuildStrip {
 
   private upgrades = 0;
 
-  /** `won` are the festivals' decorations that wait to be put up: they stand first. */
+  /** `won` is what waits to be put up for nothing: it stands first. */
   private kindCards(state: GameState, won: readonly BuildingKind[]): string {
     // What can be built now stands first, then what the village has all it may of, then what is still to come.
     const rank = (kind: BuildingKind): number => (!kindOpen(state, kind) ? 2 : atBuildLimit(state, kind) ? 1 : 0);
@@ -286,7 +290,7 @@ export class BuildStrip {
     const byLevel = state.level < def.level;
     const free = !locked && def.gift;
     const label = free ? `${def.name}, yours to put up` : locked ? `${def.name}, opens ${byLevel ? `at level ${def.level}` : `when you become ${withA(ERAS[def.era ?? 0]!.name)}`}` : `${def.name}, ${priceWords(price)}`;
-    const tag = free ? icon('festival') : locked ? `${icon('locked')}<b>${byLevel ? def.level : ERAS[def.era ?? 0]!.name}</b>`
+    const tag = free ? icon(isGreatWork(kind) ? 'hammer' : 'festival') : locked ? `${icon('locked')}<b>${byLevel ? def.level : ERAS[def.era ?? 0]!.name}</b>`
       : priceHtml(price) + (BUILD_LIMITS[kind] ? `<span class="done">${icon('check')}<b class="quota"></b></span>` : '');
     return `<button class="card${locked ? ' locked' : ''}" data-kind="${kind}" aria-label="${escapeHtml(label)}">${pictureOf(def.kind, state.era, this.baseUrl)}<span class="tag">${tag}</span></button>`;
   }

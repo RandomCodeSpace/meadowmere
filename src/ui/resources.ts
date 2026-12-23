@@ -10,7 +10,7 @@
 import type { IconName } from '../icons';
 import { iconName } from '../icons';
 import {
-  BASE_KIND, BUILDINGS, LEVEL_OF, MATERIALS, type BuildingDef, type BuildingKind, type HelpDef, type LandmarkStep, type Material, type Resource as Stock, type ResourceDef, type TechDef,
+  BASE_KIND, BUILDINGS, LEVEL_OF, MATERIALS, type BuildingDef, type BuildingKind, type HelpDef, type Material, type Resource as Stock, type ResourceDef, type Stored, type TechDef,
 } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
 import { isStuck } from '../sim/places';
@@ -57,6 +57,9 @@ function lookIn(era: number, resource: Resource): ResourceLook {
   if (!look) looks.set(info, look = { name: info.name, icon: iconName(info.emoji), ...BARS[resource] });
   return look;
 }
+
+/** The same for what the rules keep under a limit. */
+export const storedLook = (state: GameState, what: Stored): ResourceLook => lookOf(state, SHOWN[what]);
 
 /** How much of it the village has. */
 export function stock(state: GameState, resource: Resource): number {
@@ -115,9 +118,6 @@ function part(state: GameState, id: Resource, need: number, good?: Material): Pr
 export function researchPrice(state: GameState, tech: TechDef): PricePart[] {
   return [part(state, 'coins', tech.coins), part(state, SHOWN[tech.cost.what], tech.cost.amount)];
 }
-
-/** What a step of a landmark costs: coins and one resource. */
-export const stepPrice = (state: GameState, step: LandmarkStep): PricePart[] => [part(state, 'coins', step.coins), part(state, SHOWN[step.cost.what], step.cost.amount)];
 
 /** What clearing something or stopping the work on it gives back, a part for each resource. */
 export function partsBack(state: GameState, back: Cost): { icon: IconName; name: string; count: number }[] {

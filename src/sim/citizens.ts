@@ -3,10 +3,11 @@
 // on where they are standing.
 
 import {
-  BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, FESTIVAL_SQUARE, LANDMARK_KINDS, LANDMARK_VISITS, LANDMARK_WORKERS, MAP_H, MAP_W,
+  BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, FESTIVAL_SQUARE, GREAT_WORK_KINDS, LANDMARK_KINDS, LANDMARK_VISITS, LANDMARK_WORKERS, MAP_H, MAP_W,
   NIGHT_OUTING_CHANCE, OUT_PER_HOME, CLOTH_SHADES, STAY_SECONDS, WORK_SECONDS, type BuildingKind, type LandmarkKind,
 } from './defs';
 import { festivalOn } from './festivals';
+import { isGreatWork, placeOfWork, workGoesOn } from './greatworks';
 import { FINISHED, landmarkSite, landmarkStep, wayOut, type LandmarkSite } from './landmarks';
 import { findPath, isRoad, isWalkable, throughWoods, type Rect } from './path';
 import {
@@ -32,6 +33,7 @@ export const BUSY: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
 /** Where they only call in, look about and go on. */
 const CALLS: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
   'townhall', 'well', 'market', 'barn', 'windmill', 'tavern', 'cottage', 'coop', 'sheep_pen', 'cow_pen', 'bakery', 'school', 'chapel', 'clock_tower',
+  'tower_of_light', 'sky_lift',
 ]);
 export const isBusyPlace = (kind: BuildingKind): boolean => BUSY.has(BASE_KIND[kind]);
 export const VISITABLE: ReadonlySet<BuildingKind> = new Set((Object.keys(BUILDINGS) as BuildingKind[]).filter((kind) => isBusyPlace(kind) || CALLS.has(BASE_KIND[kind])));
@@ -189,6 +191,7 @@ function setPath(c: Citizen, path: number[], state: Citizen['state']): void {
   c.state = state;
   c.walking = true;
   c.hidden = false;
+  c.working = false;
 }
 
 /** Only check when leaving home. Residents already outside can still take a digging job. */
@@ -421,11 +424,12 @@ export function finishDig(state: GameState, i: number): void {
   floodCanals(state);
 }
 
-/** A grown villager with nothing to do: one already out visiting before one at home. */
-function freeAdult(state: GameState): Citizen | null {
+/** A grown villager with nothing to do: one already out visiting before one at home. `from`: whom to ask first, so that one who finds no way does not keep the others from going. */
+function freeAdult(state: GameState, from = 0): Citizen | null {
   let found: Citizen | null = null;
-  for (const c of state.citizens) {
-    if (c.home === 0 || isChild(c) || c.digTile !== undefined || c.site !== undefined || c.woods || (c.greetTimer ?? 0) > 0) continue;
+  for (let i = 0; i < state.citizens.length; i++) {
+    const c = state.citizens[(from + i) % state.citizens.length]!;
+    if (c.home === 0 || isChild(c) || c.working || c.digTile !== undefined || c.site !== undefined || c.woods || (c.greetTimer ?? 0) > 0) continue;
     if (c.state === 'visiting') return c;
     if (c.state === 'home' && !found && canGoOut(state, c.home)) found = c;
   }
@@ -511,7 +515,6 @@ function sendTo(state: GameState, c: Citizen, kind: LandmarkKind): boolean {
   c.site = kind;
   c.woods = true;
   c.way = way;
-  c.working = false;
   c.timer = 5 + random(state) * 6;
   setPath(c, path, 'going');
   return true;
@@ -529,8 +532,33 @@ function callToLandmark(state: GameState): void {
   let out = 0;
   for (const c of state.citizens) if (c.site === job.kind) out++;
   if (out >= LANDMARK_WORKERS) return;
-  const c = freeAdult(state);
+  const c = freeAdult(state, Math.floor(state.time));
   if (!c || !sendTo(state, c, job.kind)) job.callAt = state.time + CALL_AGAIN;
+}
+
+/** And to a Great Work in the valley while there is something to do. Nobody goes out to the garden in the sea. */
+function callToWorks(state: GameState): void {
+  for (let i = 0; i < GREAT_WORK_KINDS.length; i++) {
+    const kind = GREAT_WORK_KINDS[i]!;
+    const work = state.works[kind];
+    if (!work || budget <= 0 || state.time < (work.callAt ?? 0)) continue;
+    work.callAt = state.time + CALL_SECONDS;
+    const place = workGoesOn(state, kind) ? placeOfWork(state, kind) : undefined;
+    if (!place) continue;
+    let out = 0;
+    for (const c of state.citizens) if (c.dest === place.id && (c.state === 'going' || c.working)) out++;
+    if (out >= LANDMARK_WORKERS) continue;
+    const c = freeAdult(state, Math.floor(state.time));
+    const from = c ? startOf(state, c) : -1;
+    if (!c || from < 0) continue;
+    budget--;
+    const path = findPath(state, from % MAP_W, (from / MAP_W) | 0, rectOf(place));
+    if (!path) continue;
+    c.x = c.px = (from % MAP_W) + 0.5;
+    c.y = c.py = ((from / MAP_W) | 0) + 0.5;
+    c.dest = place.id;
+    setPath(c, path, 'going');
+  }
 }
 
 /** Now and then an outing goes to a finished landmark. True when this one does. */
@@ -613,6 +641,7 @@ export function stepCitizens(state: GameState, dt: number): void {
   budget = PATHS_PER_STEP;
   assignDiggers(state);
   callToLandmark(state);
+  callToWorks(state);
   // After dark most villagers who come home stay in until morning; the few
   // still out finish their visit and walk home as usual.
   const night = isNight(timeOfDay(state));
@@ -702,7 +731,9 @@ export function stepCitizens(state: GameState, dt: number): void {
           } else {
             c.state = 'visiting';
             const at = state.byId.get(c.dest);
-            const [min, max] = festivalOn(state) || (at && isBusyPlace(at.kind)) ? WORK_SECONDS : STAY_SECONDS;
+            // Whoever comes to a Great Work while it is being built lends a hand.
+            c.working = !!at && isGreatWork(at.kind) && !isChild(c) && workGoesOn(state, at.kind);
+            const [min, max] = c.working || festivalOn(state) || (at && isBusyPlace(at.kind)) ? WORK_SECONDS : STAY_SECONDS;
             c.timer = walker ? 0.5 + random(state) * 3 : min + random(state) * (max - min);
           }
         }

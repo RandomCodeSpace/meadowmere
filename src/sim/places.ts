@@ -2,12 +2,13 @@
 // where a building that goes only in certain places can stand. Pure rules over
 // the game state: nothing here is saved or changes anything.
 
-import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, isKind, type BuildingKind, type LandmarkKind, type NeedKind, type Stored } from './defs';
+import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, isKind, type BuildingKind, type NeedKind, type Stored } from './defs';
 import { automated } from './hands';
-import { landmarkSite, nextLandmark } from './landmarks';
 import {
-  buildingIndex, centreOf, cropStage, givesOf, landError, onWildLand, placementError, plotRect, produceReady, townHall, waitsForRoom, type Building, type GameState,
+  buildingIndex, centreOf, cropStage, givesOf, landError, onWildLand, placementError, plotRect, produceReady, tileIndex, townHall, waitsForRoom, type Building, type GameState,
 } from './state';
+import { isGreatWork, placeOfWork } from './greatworks';
+import { openSites, siteOf, siteSpot, type SiteKind } from './sites';
 import { caravanHere, caravanStop, cartSpot, merchantHere, WAGON_H, WAGON_W } from './trade';
 
 /** Homes happier than this keep quiet about what they miss. */
@@ -29,8 +30,8 @@ export interface Place {
   plot?: number;
   /** What the home misses most. */
   need?: NeedKind;
-  /** The landmark that can be worked on. */
-  landmark?: LandmarkKind;
+  /** A landmark or a Great Work that goods can be brought to. */
+  site?: SiteKind;
 }
 
 /** What an unhappy home misses most, or null for a home that is content (or misses nothing). */
@@ -104,9 +105,11 @@ export function places(state: GameState): Record<PlaceKind, Place[]> {
     const r = plotRect(plot);
     land.push({ x: r.x + r.w / 2, y: r.y + r.h / 2, count: 1, plot });
   }
-  // One landmark at a time, and only while nobody works on one: the next to go to.
-  const next = state.restoring ? null : nextLandmark(state);
-  const site = next && landmarkSite(state, next);
+  // The landmark and the Great Works that something can be brought to now.
+  const sites = openSites(state).flatMap((kind): Place[] => {
+    const at = siteOf(state, kind).why === null && siteSpot(state, kind);
+    return at ? [{ ...at, count: 1, site: kind }] : [];
+  });
   land.sort((a, b) => Math.hypot(a.x - from.x, a.y - from.y) - Math.hypot(b.x - from.x, b.y - from.y));
   return {
     ready: gather(ready),
@@ -115,7 +118,7 @@ export function places(state: GameState): Record<PlaceKind, Place[]> {
     home: homes.map((h) => h.place),
     caravan: stop ? [{ ...centreOf(stop), count: 1 }] : [],
     merchant: cart ? [{ x: cart.x + WAGON_W / 2, y: cart.y + WAGON_H / 2, count: 1 }] : [],
-    landmark: site ? [{ x: site.x, y: site.z, count: 1, landmark: site.kind }] : [],
+    landmark: sites,
     land,
   };
 }
@@ -148,4 +151,26 @@ export function groundFor(
     }
   }
   return best;
+}
+
+/** How far round the best place `roomForWork` looks, in tiles. */
+const ROOM_REACH = 4;
+
+/** For a Great Work of the valley without a place: the middle of the ground nearest to the hall where it fits, and the tiles round there that it may stand on. Null when it has its place, or nowhere is room. */
+export function roomForWork(state: GameState, kind: BuildingKind): { at: { x: number; y: number }; tiles: number[] } | null {
+  const hall = townHall(state);
+  if (!isGreatWork(kind) || placeOfWork(state, kind) || !hall) return null;
+  const from = centreOf(hall);
+  const at = groundFor(state, kind, from.x, from.y);
+  if (!at) return null;
+  const { w, h } = BUILDINGS[kind];
+  const [cx, cy] = [Math.round(at.x - w / 2), Math.round(at.y - h / 2)];
+  const tiles = new Set<number>();
+  for (let y = cy - ROOM_REACH; y <= cy + ROOM_REACH; y++) {
+    for (let x = cx - ROOM_REACH; x <= cx + ROOM_REACH; x++) {
+      if (placementError(state, kind, x, y, true) !== null) continue;
+      for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) tiles.add(tileIndex(x + dx, y + dy));
+    }
+  }
+  return { at, tiles: [...tiles] };
 }

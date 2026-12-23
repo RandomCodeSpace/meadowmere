@@ -12,6 +12,7 @@ import { ModelLibrary } from '../src/render/models';
 import { LAND_MODELS, allModelKeys, packAgeOf, type PackedModel } from '../src/render/pack';
 import { Terrain } from '../src/render/terrain';
 import { MAP_H, MAP_W } from '../src/sim/defs';
+import { GARDEN_HALF, windGardenSite } from '../src/sim/greatworks';
 import { newGame, RIVER_HALF } from '../src/sim/state';
 import { readModel } from '../tools/assets.mjs';
 
@@ -26,6 +27,18 @@ describe('the country round the town', () => {
     const land = landOf(seed);
     const terrain = new Terrain(file, land, (x, z, h, slope) => land.wood(x, z, h, slope));
     return { seed, land, terrain, plan: planCountry(land, (x, z) => terrain.heightAt(x, z), [], []) };
+  });
+
+  it('hangs no garden before a landmark or the Wind Garden, as the player sees it', () => {
+    for (const { seed, land, terrain, plan } of plans) {
+      const works = windGardenSite(land.village)!;
+      const sights = [...land.landmarks.map((l) => ({ ...l, y: Math.max(0, terrain.heightAt(l.x, l.z)), tall: 2 })), { ...works, kind: 'wind_garden', half: GARDEN_HALF, y: 0, tall: 7 }];
+      // On the screen a tile up is a tile back.
+      for (const g of plan.gardens) for (const s of sights) for (let up = 0; up <= s.tall; up += 0.5) {
+        const k = g.y - s.y - up;
+        expect(Math.hypot(g.x - k - s.x, g.z - k - s.z), `${seed} ${s.kind}`).toBeGreaterThan(s.half + 1.2);
+      }
+    }
   });
 
   it('stands past the edge of the map, clear of the landmarks, the river and each other', () => {
@@ -140,6 +153,19 @@ describe('the country round the town', () => {
       return country.visible;
     };
     expect([1, 2, 3].map((age) => draws(age))).toEqual([0, 0, 0]);
+    // The ear hears it wherever the eye looks: once around, one whistle, on its way in; nothing while it stands or is gone.
+    const heard = new Set<number>();
+    let quiet = 0;
+    for (let t = 200; t < 200 + 132; t += 0.5) {
+      country.update(t, 0.5, 4, 0.5, false, false, () => false);
+      const train = country.sounding;
+      if (!train) quiet += 0.5;
+      else { heard.add(train.calls); expect(train.pace).toBeLessThanOrEqual(1); }
+    }
+    expect(heard.size).toBe(2);
+    expect(quiet).toBeGreaterThan(60);
+    country.update(45, 0.1, 3, 0.5, false, false, () => true);
+    expect(country.sounding).toBeNull();
     // Track and train; those with wires; turbines and panels on three or four sides with their rotors; and what flies.
     expect(draws(4)).toBe(2);
     expect(draws(5)).toBe(3);

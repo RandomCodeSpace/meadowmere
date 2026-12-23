@@ -667,12 +667,12 @@
 .strip .title .scholars { margin-left: calc(6 * var(--u)); }
 .strip .study .scholars .art { width: calc(23 * var(--u)); height: calc(23 * var(--u)); margin: calc(-4 * var(--u)) 0; }
 
-/* ---- A landmark (src/ui/landmark.ts): the place itself, step by step ---------------------------- */
+/* ---- A landmark or a Great Work (src/ui/landmark.ts): the place itself, step by step ---------------------------- */
 
 #panel[data-view="landmark"] .middle { justify-content: flex-start; }
-.strip .over .tale { flex-wrap: wrap; align-items: baseline; gap: 0 calc(9 * var(--u)); max-width: calc(690 * var(--u)); line-height: 1.2; white-space: normal; }
+.strip .over .tale { flex-wrap: wrap; align-items: baseline; gap: 0 calc(9 * var(--u)); max-width: calc(600 * var(--u)); line-height: 1.2; white-space: normal; }
 .strip .over .tale > span { font-size: calc(14.5 * var(--u)); font-weight: 700; }
-/* Their own unit: on a small phone they make room for the words of the gift. */
+/* Their own unit: on a small phone they make room for the crates. */
 .strip .phases { --p: min(var(--u), calc((100cqw - var(--safe-left) - var(--safe-right) - 250px) / 506)); display: flex; align-items: flex-end; gap: calc(4 * var(--u)); margin: 0; padding: 0 0 0 calc(4 * var(--u)); list-style: none; }
 .strip .phase { position: relative; flex: none; display: grid; place-items: center; width: calc(62 * var(--p)); height: calc(56 * var(--p)); border-radius: 6px; opacity: 0.55; }
 .strip .phase .pic { width: calc(58 * var(--p)); height: calc(58 * var(--p)); object-fit: contain; }
@@ -682,17 +682,20 @@
 .strip .phase.now { width: calc(76 * var(--p)); opacity: 1; background: var(--paper); box-shadow: 0 calc(2 * var(--p)) 0 #c4d195; }
 .strip .phase.now .pic { width: calc(74 * var(--p)); height: calc(74 * var(--p)); margin-top: calc(-18 * var(--p)); }
 .strip .phase.next { opacity: 1; background: #fff0c4; box-shadow: 0 calc(2 * var(--u)) 0 #dcb75c; }
-.strip .gift { flex: none; display: flex; align-items: center; gap: calc(5 * var(--u)); margin-left: calc(8 * var(--u)); white-space: nowrap; }
-.strip .gift > .art { width: calc(34 * var(--u)); height: calc(34 * var(--u)); }
-.strip .gift > span:not(.art) { display: grid; line-height: 1.15; }
-.strip .gift b { max-width: calc(140 * var(--u)); font-size: calc(14.5 * var(--u)); font-weight: 800; white-space: normal; }
-.strip .gift small { display: flex; align-items: center; gap: calc(2 * var(--u)); color: var(--ink-soft); font-size: calc(13.5 * var(--u)); }
-.strip .gift small .art { width: calc(15 * var(--u)); height: calc(15 * var(--u)); }
-.strip .gift.given b { color: var(--leaf-dark); }
+.strip .over .gift { flex: none; display: flex; align-items: center; gap: calc(3 * var(--u)); margin: 0 calc(6 * var(--u)) calc(3 * var(--u)) auto; font-size: calc(15 * var(--u)); white-space: nowrap; }
+.strip .over .gift .art { width: calc(28 * var(--u)); height: calc(28 * var(--u)); }
 .strip .at-work { display: flex; align-items: center; gap: calc(6 * var(--u)); height: max(44px, calc(46 * var(--u))); padding: 0 calc(10 * var(--u)) 0 calc(6 * var(--u)); border-radius: 7px; background: #fff0c4; box-shadow: 0 calc(2 * var(--u)) 0 #dcb75c; }
 .strip .at-work > .art { width: calc(32 * var(--u)); height: calc(32 * var(--u)); }
 .strip .at-work > span:not(.art) { display: grid; gap: calc(3 * var(--u)); justify-items: start; font-size: calc(14.5 * var(--u)); }
 .strip .at-work .bar { width: calc(80 * var(--u)); height: calc(9 * var(--u)); }
+/* Goods for it: how much of each is there. A tap on a green one brings what the stores can spare. */
+.strip .crate { display: grid; gap: calc(3 * var(--u)); justify-items: start; font-size: calc(15 * var(--u)); line-height: 1.1; white-space: nowrap; }
+.strip .crate small { font-size: max(12px, calc(13 * var(--u))); opacity: 0.85; }
+.strip .crate .bar { width: calc(62 * var(--u)); height: calc(8 * var(--u)); }
+.strip .btn.go .crate .bar { background: #2c5a1d; }
+.strip .btn.go .crate .bar i { background: var(--sun); }
+.strip .btn[data-act="bring"] { padding: 0 calc(9 * var(--u)) 0 calc(5 * var(--u)); }
+.strip .btn[data-act="bring"] > span:first-child { padding-left: 0; }
 
 /* An order, a deal: what is asked for, what it brings, and the button that does it. */
 .strip .order {
@@ -1071,7 +1074,8 @@
   position: absolute;
   z-index: 40;
   inset: 0;
-  background: linear-gradient(#bfe6f7, #d4efb4 60%, #b9e08d);
+  /* The colours of the picture, for the moment before it arrives. */
+  background: linear-gradient(#fbc3a5, #ffd9a2 27%, #b3a9b7 29%, #7ba6cf 60%, #69a3cf);
   transition: opacity 0.35s;
 }
 
@@ -1079,11 +1083,12 @@
 
 #loading .splash {
   position: absolute;
-  left: 50%;
-  top: calc((100% - 76 * var(--u) - var(--safe-bottom)) / 2);
-  width: min(94cqw, (100cqh - 84 * var(--u) - var(--safe-bottom)) * 1.5);
-  height: auto;
-  transform: translate(-50%, -50%);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* What a narrow screen cuts off is sea and lighthouse, never the hall. */
+  object-position: 28% 45%;
 }
 
 #loading .strip { gap: calc(18 * var(--u)); padding-left: var(--menu-left); }

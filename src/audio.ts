@@ -1,6 +1,14 @@
 // Procedural sound effects for a cozy village/farm builder.
 // Everything is synthesized with the Web Audio API; no audio files.
 // Nothing runs at import time: call createAudio(), then unlock() from a user gesture.
+// The world behind the taps (waves, wind, birds and so on) is src/world-sounds.ts.
+//
+// One rule for both. How loud: the world at its loudest stays at least 5 dB below a tap, and nothing that
+// leaves here goes over -1 dB (`ceiling`). How many: MAX_VOICES at once, the world's among them. Sound off, or the
+// game out of sight: the whole engine rests, and the phone does no work for it. `pnpm sounds` measures it.
+
+import type { WorldMix } from './world-mix';
+import { WorldSounds } from './world-sounds';
 
 export type Sfx =
   | 'tap'      // UI button press
@@ -29,21 +37,29 @@ export type Sfx =
   | 'sparkle'; // chime on decor or path
 
 export interface GameAudio {
-  /** Call from a user gesture (first pointerdown). Creates/resumes the AudioContext. Safe to call repeatedly. */
+  /** Call from a user gesture (first pointerdown). Creates/resumes the AudioContext, unless sound is off. Safe to call repeatedly. */
   unlock(): void;
   play(name: Sfx, opts?: { pitch?: number; volume?: number }): void;
   setMuted(muted: boolean): void;
   isMuted(): boolean;
+  /**
+   * Keeps the sounds of the world going: call it a few times a second. `ask` says what is heard now, and is asked only
+   * while it can be; null for silence. Never starts sound by itself: that takes `unlock`.
+   */
+  world(ask: (() => WorldMix) | null): void;
 }
 
 // ---- Tuning knobs ----------------------------------------------------------
 
 const MIN_GAP_MS = 35;        // per-sound flood control
-const MAX_VOICES = 12;        // simultaneous play() calls; the oldest is faded out beyond this
+const MAX_VOICES = 6;         // play() calls and what the world sounds with, all together
 const MASTER_LEVEL = 0.8;
 const LOOKAHEAD = 0.01;       // seconds between scheduling and sounding
 const RESUME_GRACE_MS = 400;  // allow scheduling briefly while a resume() is pending
 const SILENT = 0.0001;        // exponential ramps cannot reach 0
+const CEILING = 0.88;         // -1.1 dB: nothing gets over it
+const KNEE = 0.7;             // below this nothing is changed at all
+const REST_MS = 400;          // for the last sounds to fade before the engine rests
 
 // Note frequencies (Hz)
 const C5 = 523.25, E5 = 659.25, G5 = 783.99, A5 = 880;
@@ -65,6 +81,7 @@ interface Voice {
   t0: number;     // context time the sound starts
   pitch: number;  // frequency multiplier; durations scale by 1/pitch
   live: number;   // sources that have not ended yet
+  ends: number;   // context time the last of them ends
   sources: AudioScheduledSourceNode[];
   onDone: (v: Voice) => void;
 }
@@ -127,6 +144,7 @@ function osc(v: Voice, type: OscillatorType, freq: number, t: number, dur: numbe
   track(v, o, [env]);
   o.start(t);
   o.stop(t + dur + 0.02);
+  v.ends = Math.max(v.ends, t + dur);
 }
 
 /** Enveloped tone, optionally with a fast-decaying overtone for a wooden/plucked colour. */
@@ -165,6 +183,7 @@ function noise(v: Voice, s: NoiseSpec): void {
   const offset = Math.random() * Math.max(0, v.noise.duration - dur - 0.05);
   src.start(t, offset);
   src.stop(t + dur + 0.02);
+  v.ends = Math.max(v.ends, t + dur);
 }
 
 // ---- Recipes: one short function per sound ---------------------------------
@@ -305,24 +324,54 @@ const RECIPES: Record<Sfx, (v: Voice) => void> = {
 const clamp = (x: number | undefined, lo: number, hi: number, dflt: number): number =>
   typeof x === 'number' && Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : dflt;
 
-export function createAudio(): GameAudio {
+/** Leaves everything up to KNEE as it is and bends what is louder, so that it never gets over CEILING. Costs no delay. */
+function ceiling(c: BaseAudioContext): WaveShaperNode {
+  const curve = new Float32Array(4097);
+  const room = CEILING - KNEE;
+  for (let i = 0; i < curve.length; i++) {
+    const x = (i / (curve.length - 1)) * 2 - 1;
+    const over = Math.abs(x) - KNEE;
+    curve[i] = over <= 0 ? x : Math.sign(x) * (KNEE + room * Math.tanh(over / room));
+  }
+  const node = c.createWaveShaper();
+  node.curve = curve;
+  return node;
+}
+
+/** `voices` is how many sound now, and `random` the dice of the world, for the tests and `pnpm sounds`. */
+export function createAudio(random = Math.random): GameAudio & { voices(): number } {
   let ctx: AudioContext | null = null;
+  /** Where the taps go in, and what all sound goes out through: 1, or 0 while sound is off. */
   let master: GainNode | null = null;
+  let gate: GainNode | null = null;
   let noiseBuf: AudioBuffer | null = null;
   let muted = false;
+  /** A gesture asked for sound while it was off: turned on, it may begin at once. */
+  let asked = false;
   let failed = false;
+  let worldSounds: WorldSounds | null = null;
+  let worldFailed = false;
   let resumeAskedAt = -Infinity;
-  const voices: Voice[] = []; // oldest first
+  const voices: Voice[] = [];
   const lastPlayed = new Map<Sfx, number>();
 
   const resume = (): void => {
-    if (!ctx || ctx.state === 'running' || ctx.state === 'closed') return;
+    if (!ctx || muted || ctx.state === 'running' || ctx.state === 'closed') return;
     // Safari can also report 'interrupted' (missing from lib.dom's AudioContextState).
     resumeAskedAt = performance.now();
     try { ctx.resume().catch(() => undefined); } catch { /* ignore */ }
   };
 
-  const onVisible = (): void => { if (document.visibilityState === 'visible') resume(); };
+  /** Sound off, or the game out of sight: the world fades at once, then the engine rests. */
+  const rest = (): void => {
+    if (!ctx) return;
+    worldSounds?.stop(ctx.currentTime, 0.04);
+    setTimeout(() => {
+      if (!(muted || document.visibilityState === 'hidden') || ctx?.state !== 'running') return;
+      try { ctx.suspend().catch(() => undefined); } catch { /* ignore */ }
+    }, REST_MS);
+  };
+  const onVisible = (): void => { if (document.visibilityState === 'visible') resume(); else rest(); };
   // Any later gesture also retries a resume (after calls, Siri, app switches).
   const onGesture = (): void => { if (ctx && ctx.state !== 'running') resume(); };
 
@@ -347,7 +396,8 @@ export function createAudio(): GameAudio {
   };
 
   function unlock(): void {
-    if (failed) return;
+    asked = true;
+    if (failed || muted) return;
     try {
       if (!ctx) {
         const g = globalThis as typeof globalThis & LegacyAudioWindow;
@@ -366,17 +416,19 @@ export function createAudio(): GameAudio {
         comp.ratio.value = 4;
         comp.attack.value = 0.003;
         comp.release.value = 0.15;
-        comp.connect(c.destination);
         const m = c.createGain();
-        m.gain.value = muted ? 0 : MASTER_LEVEL;
+        m.gain.value = MASTER_LEVEL;
         m.connect(comp);
+        const out = c.createGain();
+        comp.connect(out);
+        out.connect(ceiling(c)).connect(c.destination);
 
         // One second of white noise, generated once and shared by every noise burst.
         const buf = c.createBuffer(1, c.sampleRate, c.sampleRate);
         const data = buf.getChannelData(0);
         for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
 
-        ctx = c; master = m; noiseBuf = buf;
+        ctx = c; master = m; gate = out; noiseBuf = buf;
         document.addEventListener('visibilitychange', onVisible);
         addEventListener('pageshow', onVisible);
         for (const type of ['pointerdown', 'touchend', 'click']) {
@@ -414,11 +466,8 @@ export function createAudio(): GameAudio {
       if (last !== undefined && nowMs - last < MIN_GAP_MS) return;
       lastPlayed.set(name, nowMs);
 
-      while (voices.length >= MAX_VOICES) {
-        const oldest = voices[0];
-        if (!oldest) break;
-        steal(oldest);
-      }
+      // The one that is over soonest gives way: it is nearly silent already, and no fanfare is cut short by a tap.
+      while (voices.length > 0 && voices.length + worldVoices() >= MAX_VOICES) steal(voices.reduce((a, b) => (b.ends < a.ends ? b : a)));
 
       const out = ctx.createGain();
       out.gain.value = volume;
@@ -427,7 +476,7 @@ export function createAudio(): GameAudio {
         ctx, out, noise: noiseBuf,
         t0: ctx.currentTime + LOOKAHEAD,
         pitch: clamp(opts?.pitch, 0.5, 2, 1),
-        live: 0, sources: [], onDone: finish,
+        live: 0, ends: 0, sources: [], onDone: finish,
       };
       voices.push(v);
       RECIPES[name](v);
@@ -437,16 +486,34 @@ export function createAudio(): GameAudio {
     }
   }
 
-  function setMuted(m: boolean): void {
-    muted = m;
-    if (!ctx || !master) return;
+  const worldVoices = (): number => (ctx && worldSounds ? worldSounds.voices(ctx.currentTime) : 0);
+
+  function world(ask: (() => WorldMix) | null): void {
+    if (!ctx || !gate || muted || worldFailed) return;
     try {
-      const g = master.gain;
+      if (!ask) worldSounds?.stop(ctx.currentTime);
+      else if (ctx.state === 'running' && document.visibilityState === 'visible') {
+        // Past the taps' compressor: neither may push the other down.
+        worldSounds ??= new WorldSounds(ctx, gate, random);
+        worldSounds.update(ctx.currentTime, ask(), MAX_VOICES - voices.length);
+      }
+    } catch {
+      worldFailed = true; // an old browser: the taps go on
+    }
+  }
+
+  function setMuted(m: boolean): void {
+    if (muted === m) return;
+    muted = m;
+    if (!m && asked) unlock();
+    if (!ctx || !gate) return;
+    try {
       const now = ctx.currentTime;
-      g.cancelScheduledValues(now);
-      g.setTargetAtTime(m ? 0 : MASTER_LEVEL, now, 0.015);
+      gate.gain.cancelScheduledValues(now);
+      gate.gain.setTargetAtTime(m ? 0 : 1, now, 0.015);
+      if (m) rest();
     } catch { /* ignore */ }
   }
 
-  return { unlock, play, setMuted, isMuted: () => muted };
+  return { unlock, play, setMuted, isMuted: () => muted, world, voices: () => voices.length + worldVoices() };
 }
