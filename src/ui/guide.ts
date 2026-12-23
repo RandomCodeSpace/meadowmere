@@ -28,13 +28,13 @@ import { siteOf, siteOfGoal, siteSpot, takerOf, type SiteKind } from '../sim/sit
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
 import { seedFor } from '../sim/seeds';
 import { shipsOf } from '../sim/ships';
-import { STROKE_LEAST, strokeShown, strokeToShow, type Stroke } from '../sim/stroke';
+import { STROKE_LEAST, strokeShown, strokeRoom, strokeToShow, type Stroke } from '../sim/stroke';
 import { happinessTarget } from '../sim/sim';
 import {
   WAGON_H, WAGON_W, canFill, caravanHere, caravanStop, cartSpot, merchantHere, swapError,
 } from '../sim/trade';
 import {
-  atBuildLimit, buildingAt, canPutUp, cropStage, defNow, hasAdjacentWater, landError, limitOf, onWildLand, placementError, plotLand, plotRect, produceReady, regionAt,
+  amountOf, atBuildLimit, buildingAt, canPutUp, cropStage, defNow, givesOf, hasAdjacentWater, isReady, landError, limitOf, onWildLand, placementError, plotLand, plotRect, produceReady, regionAt, roomFor,
   improvementCost, tileOwned, townHall, upgradeError, upgradePrice, waitsForRoom,
   type Building, type Cost, type GameState, centreOf, landLevel, landPrice,
 } from '../sim/state';
@@ -522,6 +522,29 @@ const VILLAGERS_FED = 3;
 /** From this happiness on it leaves the homes as they are, and the coins in the purse: goals ask for more when it is time. */
 const HAPPY = 70;
 
+/** What the goal waits to gather, or null when that is nothing of its own kind. */
+function goalHarvest(state: GameState): ((b: Building) => boolean) | null {
+  switch (currentQuest(state)?.quest.id) {
+    case 'collect5': return (b) => !b.crop && givesOf(b) === 'food';
+    case 'harvest_season': return (b) => b.crop?.kind === 'potato';
+    case 'harvest_season10': return (b) => !!b.crop && cropSeason(b.crop.kind, seasonAt(state)) === 'best';
+    default: return null;
+  }
+}
+
+/**
+ * What may be gathered now. The rest of the food leaves room in the store for what the goal waits for, growing or ripe, and for
+ * the row of ripe fields over which the hand shows the stroke. A quick player takes a small harvest as soon as it fits, so with a
+ * full store there was never room for a bigger one: the potatoes of a goal stood ripe for eight minutes.
+ */
+function leavesRoom(state: GameState): (b: Building) => boolean {
+  const first = goalHarvest(state);
+  let goal = Infinity;
+  if (first) for (const b of state.buildings) if (first(b) && !onWildLand(state, b)) goal = Math.min(goal, amountOf(b));
+  const left = roomFor(state, 'food') - Math.max(strokeRoom(state), goal < Infinity ? goal : 0);
+  return (b) => givesOf(b) !== 'food' || !!first?.(b) || amountOf(b) <= left;
+}
+
 /**
  * The work that is always there: gather what is ready, sow what stands empty,
  * give what a villager wishes for; then with coins to spare one more field while
@@ -529,10 +552,8 @@ const HAPPY = 70;
  * miss. Null when there is nothing to do but wait.
  */
 function workFlow(state: GameState, ctx: GuideContext): GuideStep | null {
-  // A pen the goal waits for needs more room in the store than a field: the fields leave it to the pen.
-  const penFirst = currentQuest(state)?.quest.id === 'collect5' && state.buildings.some((b) => !isKind(b.kind, 'field') && produceReady(state, b) && waitsForRoom(state, b));
-  const ready = nearest(state, (b) => !onWildLand(state, b) && !waitsForRoom(state, b)
-    && (isKind(b.kind, 'field') ? cropStage(state, b) === 3 && !penFirst : produceReady(state, b)));
+  const may = leavesRoom(state);
+  const ready = nearest(state, (b) => !onWildLand(state, b) && isReady(state, b) && !waitsForRoom(state, b) && may(b));
   if (ready) {
     return isKind(ready.kind, 'field') ? gatherFlow(ctx, ready, 'harvest', 'Tap to harvest', 'Tap Harvest') : gatherFlow(ctx, ready, 'collect', 'Tap to collect', 'Tap Collect');
   }

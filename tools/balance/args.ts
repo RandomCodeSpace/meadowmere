@@ -13,6 +13,8 @@ export interface CliOptions extends BalanceConfig {
   landmarks: boolean;
   /** A folder for the villages at the start and the end of each age, or null. */
   saves: string | null;
+  /** In so many villages play the players who follow the hand, instead of the bot's own; 0 for the bot's own. */
+  followers: number;
 }
 
 export function parseArgs(
@@ -34,6 +36,7 @@ export function parseArgs(
   let compare: [string, string] | null = null;
   let landmarks = true;
   let saves: string | null = null;
+  let followers = 0;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -74,6 +77,9 @@ export function parseArgs(
       loopholesOnly = true;
     } else if (arg === '--quick') {
       quick = true;
+    } else if (arg === '--followers') {
+      followers = Number(next) || 9;
+      if (Number(next)) i++;
     } else if (arg === '--no-landmarks') {
       landmarks = false;
     } else if (arg === '--compare' && next && argv[i + 2]) {
@@ -84,5 +90,5 @@ export function parseArgs(
   if (quick && !seedsExplicit) {
     seeds = [101, 202];
   }
-  return { seeds, activeHours, awayHours, apm, stallMinutes, styles, outPath, loopholes, loopholesOnly, jobs, quick, compare, landmarks, saves };
+  return { seeds, activeHours, awayHours, apm, stallMinutes, styles, outPath, loopholes, loopholesOnly, jobs, quick, compare, landmarks, saves, followers };
 }

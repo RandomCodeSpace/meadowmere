@@ -15,7 +15,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 - `pnpm balance` runs the balance bot (`tools/balance/`): scripted players play the real rules
   for simulated hours and report pacing, e.g. `pnpm balance -- --hours 2 --seeds 101`. Use it to
   put numbers behind any change to `src/sim/defs.ts` or to the rules. `--jobs`, `--quick`
-  (two villages) and `--compare <before.json> <after.json>` make that quick.
+  (two villages) and `--compare <before.json> <after.json>` make that quick. `pnpm balance -- --followers` plays four players who only
+  follow the hand, from very quick to very slow, in nine villages: run it for every change to the hand (`src/ui/guide.ts`), the goals or the first two ages.
 - `pnpm looks <before> [<after>]` (`tools/looks/compare.mjs`) proves that a change which should not be seen is not seen: it
   builds two commits (or `.`, the files as they are, the default for the second), takes the same eight still pictures of a
   grown village from both (day, evening, night, rain, snow, fog, near and from high up) and compares them point by point, in
@@ -205,6 +206,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `stroke.ts` says when the hand shows that one stroke of the finger harvests or sows all fields side by side (`strokeToShow`): once,
   to a player who has taken `STROKE_TAPS` fields one by one. `main.ts` counts them (`fieldTaken`); `strokeKnown` is saved as `sk`. It needs three fields side by side, so the hand puts
   a new field right beside another (`siteFor` in `guide.ts`); a follower in a test must build there too (`tests/follower.ts`), or it hides what the hand does wrong.
+  A full store has no room for three fields at once, so the hand leaves that free while the lesson is due (`strokeRoom`), as it does for the harvest a goal waits for (`leavesRoom` in `guide.ts`).
   `src/ui/slide.ts` is that hand (`lookAt`: how it moves), and `teach` in `guide.ts` begins and ends its showings. A finger that goes down on a ripe field with room for it, or
   with a seed in hand on an empty one, never moves the map; `src/input/way.ts` sees to it that a quick one leaves out no field.
   `seeds.ts` is the seed that suits how a player plays (`seedFor`): the longer fields rest, ripe or empty, until the player sows them again (`state.fieldRest`, saved
@@ -366,7 +368,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   stage and the guide.
   The guide (`guide.ts`): `guideStep` is the goal's next step, `handStep` that or, in the Hamlet era, the work there is while the
   goal waits, and later food while it is short, what the goal costs (`goalPrice`, kept from wishes) and what villagers wish for;
-  `tests/follow.test.ts`, `tests/hand-to-village.test.ts` (two slow players, nine villages), `tests/hand-to-town.test.ts` and `tests/late-hand.test.ts` play a player who only follows it (`tests/follower.ts`),
+  `tests/follow.test.ts`, `tests/hand-to-village.test.ts` (two slow players and a very quick one, nine villages), `tests/hand-to-town.test.ts` and `tests/late-hand.test.ts` play a player who only follows it (`tests/follower.ts`),
   `tests/e2e/late-hand.spec.ts` the same by taps on the screen (what the hand points at must do something: it never goes in a circle), and
   "The hand" in `docs/menus.md` has its rules (never silent while a goal or a wish can be done). It reads where its button is on every update (safe areas can arrive late and
   move the buttons), and keeps its hand and label off the button it points at and its row, and off the goal.

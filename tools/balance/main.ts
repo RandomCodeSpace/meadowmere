@@ -6,6 +6,8 @@ import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import { encodeBackupSync, serialize } from '../../src/sim/save';
 import { parseArgs as parseCliArgs, type CliOptions } from './args';
 import { buildCatalog, type Catalog } from './catalog';
+import { FOLLOWERS } from '../../tests/follower';
+import { formatFollowers, runFollower, type FollowerResult } from './followers';
 import { runLoopholeHunt } from './loopholes';
 import { assembleReport, formatCompareReport, formatTextReport } from './report';
 import {
@@ -46,7 +48,8 @@ type WorkerJob =
   | { id: number; label: string; kind: 'strategy'; spec: StrategySpec; seed: number; saves: string | null }
   | { id: number; label: string; kind: 'crops'; seed: number; apm: number }
   | { id: number; label: string; kind: 'probes'; seed: number }
-  | { id: number; label: string; kind: 'loopholes'; seed: number };
+  | { id: number; label: string; kind: 'loopholes'; seed: number }
+  | { id: number; label: string; kind: 'follower'; player: number; n: number };
 
 /** Plays one village; with `saves` it leaves the village there as it stood at the start and the end of each age: a save, and a backup to load in Settings. */
 function play(job: Extract<WorkerJob, { kind: 'strategy' }>, catalog: Catalog): RunSummary {
@@ -64,22 +67,24 @@ type WorkerReply =
   | { id: number; label: string; kind: 'strategy'; result: RunSummary }
   | { id: number; label: string; kind: 'crops'; result: CropBenchmarkRow[] }
   | { id: number; label: string; kind: 'probes'; result: DeadEndProbe[] }
-  | { id: number; label: string; kind: 'loopholes'; result: LoopholeFinding[] };
+  | { id: number; label: string; kind: 'loopholes'; result: LoopholeFinding[] }
+  | { id: number; label: string; kind: 'follower'; result: FollowerResult };
+
+function run(job: WorkerJob, catalog: Catalog): WorkerReply {
+  const { id, label } = job;
+  switch (job.kind) {
+    case 'strategy': return { id, label, kind: job.kind, result: play(job, catalog) };
+    case 'crops': return { id, label, kind: job.kind, result: runCropComparison(catalog, job.seed, job.apm) };
+    case 'probes': return { id, label, kind: job.kind, result: runDeadEndProbes(catalog, job.seed) };
+    case 'loopholes': return { id, label, kind: job.kind, result: runLoopholeHunt(catalog, job.seed) };
+    case 'follower': return { id, label, kind: job.kind, result: runFollower(job.player, job.n) };
+  }
+}
 
 if (!isMainThread && parentPort) {
   lowerPriority();
   const catalog = buildCatalog();
-  parentPort.on('message', (job: WorkerJob) => {
-    if (job.kind === 'strategy') {
-      parentPort!.postMessage({ id: job.id, label: job.label, kind: 'strategy', result: play(job, catalog) } satisfies WorkerReply);
-    } else if (job.kind === 'crops') {
-      parentPort!.postMessage({ id: job.id, label: job.label, kind: 'crops', result: runCropComparison(catalog, job.seed, job.apm) } satisfies WorkerReply);
-    } else if (job.kind === 'probes') {
-      parentPort!.postMessage({ id: job.id, label: job.label, kind: 'probes', result: runDeadEndProbes(catalog, job.seed) } satisfies WorkerReply);
-    } else if (job.kind === 'loopholes') {
-      parentPort!.postMessage({ id: job.id, label: job.label, kind: 'loopholes', result: runLoopholeHunt(catalog, job.seed) } satisfies WorkerReply);
-    }
-  });
+  parentPort.on('message', (job: WorkerJob) => parentPort!.postMessage(run(job, catalog)));
 }
 
 function createProgress(total: number, workers: number, t0: number): {
@@ -112,30 +117,9 @@ function createProgress(total: number, workers: number, t0: number): {
   };
 }
 
-async function runJobs(opts: CliOptions, workerEntry?: string): Promise<BalanceReport> {
-  const t0 = performance.now();
-  const strategies = selectStrategies(opts);
-
-  // Schedule heaviest jobs first so all workers finish together.
-  const jobs: WorkerJob[] = [];
-  let nextId = 0;
-  const strategyJobs: Array<{ jobId: number; strategyId: string; seedIndex: number }> = [];
-  const orderedSpecs = [...strategies].sort((a, b) => b.session.horizonSeconds - a.session.horizonSeconds);
-  for (const spec of orderedSpecs) {
-    opts.seeds.forEach((seed, seedIndex) => {
-      const jobId = nextId++;
-      jobs.push({ id: jobId, label: `${spec.id}#${seed}`, kind: 'strategy', spec, seed, saves: opts.saves });
-      strategyJobs.push({ jobId, strategyId: spec.id, seedIndex });
-    });
-  }
-  const cropsJobId = nextId++;
-  jobs.push({ id: cropsJobId, label: 'crops', kind: 'crops', seed: opts.seeds[0] ?? 101, apm: opts.apm });
-  const probesJobId = nextId++;
-  jobs.push({ id: probesJobId, label: 'probes', kind: 'probes', seed: opts.seeds[0] ?? 101 });
-  const loopholesJobId = opts.loopholes ? nextId++ : -1;
-  if (opts.loopholes) jobs.push({ id: loopholesJobId, label: 'loopholes', kind: 'loopholes', seed: opts.seeds[0] ?? 101 });
-
-  const workerCount = workerEntry ? Math.max(1, Math.min(opts.jobs, jobs.length)) : 1;
+/** Does all the jobs, on so many worker threads at most, and returns each one's result by its id. */
+async function runPool(jobs: readonly WorkerJob[], maxWorkers: number, t0: number, workerEntry?: string): Promise<Map<number, WorkerReply>> {
+  const workerCount = workerEntry ? Math.max(1, Math.min(maxWorkers, jobs.length)) : 1;
   const progress = createProgress(jobs.length, workerCount, t0);
   const results = new Map<number, WorkerReply>();
 
@@ -143,15 +127,7 @@ async function runJobs(opts: CliOptions, workerEntry?: string): Promise<BalanceR
     const catalog = buildCatalog();
     let done = 0;
     for (const job of jobs) {
-      if (job.kind === 'strategy') {
-        results.set(job.id, { id: job.id, label: job.label, kind: 'strategy', result: play(job, catalog) });
-      } else if (job.kind === 'crops') {
-        results.set(job.id, { id: job.id, label: job.label, kind: 'crops', result: runCropComparison(catalog, job.seed, job.apm) });
-      } else if (job.kind === 'loopholes') {
-        results.set(job.id, { id: job.id, label: job.label, kind: 'loopholes', result: runLoopholeHunt(catalog, job.seed) });
-      } else {
-        results.set(job.id, { id: job.id, label: job.label, kind: 'probes', result: runDeadEndProbes(catalog, job.seed) });
-      }
+      results.set(job.id, run(job, catalog));
       done++;
       progress.tick(done, job.label);
     }
@@ -198,6 +174,33 @@ async function runJobs(opts: CliOptions, workerEntry?: string): Promise<BalanceR
     });
     progress.finish();
   }
+  return results;
+}
+
+async function runJobs(opts: CliOptions, workerEntry?: string): Promise<BalanceReport> {
+  const t0 = performance.now();
+  const strategies = selectStrategies(opts);
+
+  // Schedule heaviest jobs first so all workers finish together.
+  const jobs: WorkerJob[] = [];
+  let nextId = 0;
+  const strategyJobs: Array<{ jobId: number; strategyId: string; seedIndex: number }> = [];
+  const orderedSpecs = [...strategies].sort((a, b) => b.session.horizonSeconds - a.session.horizonSeconds);
+  for (const spec of orderedSpecs) {
+    opts.seeds.forEach((seed, seedIndex) => {
+      const jobId = nextId++;
+      jobs.push({ id: jobId, label: `${spec.id}#${seed}`, kind: 'strategy', spec, seed, saves: opts.saves });
+      strategyJobs.push({ jobId, strategyId: spec.id, seedIndex });
+    });
+  }
+  const cropsJobId = nextId++;
+  jobs.push({ id: cropsJobId, label: 'crops', kind: 'crops', seed: opts.seeds[0] ?? 101, apm: opts.apm });
+  const probesJobId = nextId++;
+  jobs.push({ id: probesJobId, label: 'probes', kind: 'probes', seed: opts.seeds[0] ?? 101 });
+  const loopholesJobId = opts.loopholes ? nextId++ : -1;
+  if (opts.loopholes) jobs.push({ id: loopholesJobId, label: 'loopholes', kind: 'loopholes', seed: opts.seeds[0] ?? 101 });
+
+  const results = await runPool(jobs, opts.jobs, t0, workerEntry);
 
   const runsByStrategy = new Map<string, RunSummary[]>();
   for (const spec of strategies) runsByStrategy.set(spec.id, new Array<RunSummary>(opts.seeds.length));
@@ -261,6 +264,14 @@ export async function main(argv: string[] = process.argv.slice(2), workerEntry?:
       console.log(`  Steps: ${f.steps.join(' -> ')}`);
       console.log(`  Amounts: ${f.amounts}`);
     }
+    return;
+  }
+  if (opts.followers) {
+    // The slowest players first, so that all workers finish together.
+    const jobs = FOLLOWERS.flatMap(({ who }, player) => Array.from({ length: opts.followers }, (_, i): WorkerJob =>
+      ({ id: player * opts.followers + i, label: `${who}#${i + 1}`, kind: 'follower', player, n: i + 1 }))).reverse();
+    const replies = [...(await runPool(jobs, opts.jobs, performance.now(), workerEntry)).values()];
+    console.log(formatFollowers(replies.flatMap((r) => (r.kind === 'follower' ? [r.result] : []))));
     return;
   }
   const report = await runJobs(opts, workerEntry);

@@ -9,6 +9,8 @@ export const STROKE_TAPS = 10;
 /** From so many fields side by side it is worth it, and no more than so many are shown. */
 export const STROKE_LEAST = 3;
 const STROKE_MOST = 5;
+/** After so many the hand keeps no more room for it (`strokeRoom`): the fields are never where the player looks. */
+const STROKE_LATE = 100;
 
 export interface Stroke {
   act: 'harvest' | 'sow';
@@ -64,5 +66,21 @@ export function strokeToShow(state: GameState, seed: CropKind | null): Stroke | 
     if (fields.length >= STROKE_LEAST && state.coins >= CROPS[seed].cost * fields.length) return { act: 'sow', fields };
   }
   const fields = wayOver(mine.filter((b) => cropStage(state, b) === 3));
-  return fields.length >= STROKE_LEAST && fits(state, 'food', fields.reduce((sum, b) => sum + amountOf(b), 0)) ? { act: 'harvest', fields } : null;
+  // No more of them than there is room for.
+  while (fields.length > STROKE_LEAST && !fits(state, 'food', foodOf(fields))) fields.pop();
+  return fields.length >= STROKE_LEAST && fits(state, 'food', foodOf(fields)) ? { act: 'harvest', fields } : null;
+}
+
+const foodOf = (fields: readonly Building[]): number => fields.reduce((sum, b) => sum + amountOf(b), 0);
+
+/**
+ * Room in the store that the lesson needs: for three fields of a row that grows or is ripe, 0 when none is due. Whoever takes
+ * every field as soon as it fits has no room for three once the store is full, and never sees it.
+ */
+export function strokeRoom(state: GameState): number {
+  if (state.strokeKnown || state.fieldTaps < STROKE_TAPS || state.fieldTaps >= STROKE_LATE) return 0;
+  const sown = buildingIndex(state).producers.filter((b) => isKind(b.kind, 'field') && !!b.crop && !onWildLand(state, b));
+  const ripe = wayOver(sown.filter((b) => cropStage(state, b) === 3));
+  const row = ripe.length >= STROKE_LEAST ? ripe : wayOver(sown);
+  return row.length >= STROKE_LEAST ? foodOf(row.slice(0, STROKE_LEAST)) : 0;
 }

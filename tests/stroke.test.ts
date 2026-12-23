@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { CROPS } from '../src/sim/defs';
 import { deserialize, serialize } from '../src/sim/save';
 import { TOWNHALL_X, TOWNHALL_Y, emptyState, insertBuilding, newGame, refreshCapacity, type Building, type GameState } from '../src/sim/state';
-import { STROKE_LEAST, STROKE_TAPS, fieldTaken, strokeShown, strokeToShow } from '../src/sim/stroke';
+import { STROKE_LEAST, STROKE_TAPS, fieldTaken, strokeRoom, strokeShown, strokeToShow } from '../src/sim/stroke';
 import { handStep } from '../src/ui/guide';
 import { follower, putAway, tap } from './follower';
 import { pass } from './helpers';
@@ -73,6 +73,31 @@ it('waits for room in the store for all of them', () => {
   expect(strokeToShow(state, null)).toBeNull();
   state.food -= CROPS.wheat.food;
   expect(strokeToShow(state, null)).not.toBeNull();
+  // Over no more of a longer row than there is room for.
+  const long = village([...ROW, [3, 0], [4, 0]]).state;
+  long.food = long.storage - 4 * CROPS.wheat.food;
+  expect(strokeToShow(long, null)!.fields).toHaveLength(4);
+});
+
+it('asks for room for three fields of a row, growing or ripe, only while the lesson is due', () => {
+  const { state, fields } = village(ROW);
+  const three = 3 * CROPS.wheat.food;
+  expect(strokeRoom(state)).toBe(three);
+  for (const f of fields) f.crop = { kind: 'wheat', plantedAt: state.time };
+  expect(strokeRoom(state)).toBe(three);
+  fields[1]!.crop = null;
+  expect(strokeRoom(state)).toBe(0);
+  fields[1]!.crop = { kind: 'wheat', plantedAt: 0 };
+  state.fieldTaps = STROKE_TAPS - 1;
+  expect(strokeRoom(state)).toBe(0);
+  fieldTaken(state, 0);
+  expect(strokeRoom(state)).toBe(three);
+  // Not for ever, where it cannot be shown; and never again after it.
+  state.fieldTaps = 100;
+  expect(strokeRoom(state)).toBe(0);
+  state.fieldTaps = STROKE_TAPS;
+  strokeShown(state);
+  expect(strokeRoom(state)).toBe(0);
 });
 
 it('is shown once, never to a player who slides already, and a save remembers that', () => {
