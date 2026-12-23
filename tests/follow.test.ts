@@ -86,9 +86,12 @@ function obey(state: GameState, ctx: GuideContext, step: GuideStep): void {
   }
 }
 
+/** The goal waits for a full pen that finds no room: ripe fields leave the next room in the store to it. */
+const penFirst = (state: GameState): boolean => currentQuest(state)?.quest.id === 'collect5' && state.buildings.some((b) => b.kind !== 'field' && produceReady(state, b) && waitsForRoom(state, b));
+
 /** Something waits for a tap: a ripe crop or a full pen with room for it, or an empty field while food is wanted. (Fields may rest while coins are being saved: src/ui/guide.ts.) */
 const waiting = (state: GameState): boolean => state.buildings.some((b) => ((b.kind === 'field' && !b.crop && state.food < state.storage * 0.75) || cropStage(state, b) === 3 || produceReady(state, b))
-  && !waitsForRoom(state, b) && b.id >= state.wildBelow);
+  && !waitsForRoom(state, b) && b.id >= state.wildBelow && !(b.crop && penFirst(state)));
 
 /** Something the village can pay for now is wished for by a home with room beside it. */
 const wishWaits = (state: GameState): boolean => requestsOf(state).some((w) => {

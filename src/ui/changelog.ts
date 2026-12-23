@@ -14,6 +14,16 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-23i',
+    date: '23 December',
+    items: [
+      'The hand puts your first market where your homes can reach it, and shows you how to move one that stands too far away.',
+      'When land is your goal, the hand saves the coins for it. Fish bring some more.',
+      'Tap a pale crate to see why nothing can come yet. Tap Wood or Stone at the top to see what makes it, and when that opens.',
+      'Bubbles and signs never lie on the words of your goal.',
+    ],
+  },
+  {
     id: '2026-12-23h',
     date: '23 December',
     items: [

@@ -821,6 +821,19 @@ class Game {
     this.renderer.setWishSpots(room ? { home: null, tiles: room.tiles } : kind && wishSpots(this.state, kind, this.wished));
   }
 
+  private goalKey = '';
+  private goalAt: StageRect | null = null;
+
+  /** Where the level and the goal's words stand: no sign goes there. Measured only when they changed, before anything new is written in the frame. */
+  private goalWords(): StageRect | null {
+    const key = `${stage.width}|${stage.height}|${document.getElementById('quest')!.textContent}|${document.getElementById('ui')!.className}`;
+    if (key !== this.goalKey) {
+      this.goalKey = key;
+      this.goalAt = progressBox();
+    }
+    return this.goalAt;
+  }
+
   /** What was in hand when a tap on wild land showed its price: building goes on once it is bought. */
   private resume: Tool | null = null;
 
@@ -1700,9 +1713,14 @@ class Game {
   private bringTo(kind: SiteKind, what: Stored): void {
     const amount = bringTo(this.state, kind, what);
     if (!amount) {
-      const { name, reason } = siteOf(this.state, kind);
-      this.hud.toast(`🔨 ${name}: ${(reason || 'your stores have nothing to spare').toLowerCase()}`, 'bad');
-      this.audio.play('error');
+      const { name, reason, crates } = siteOf(this.state, kind);
+      const crate = crates.find((c) => c.what === what);
+      const { emoji, name: goods } = resourceInfo(what, this.state.era);
+      if (crate && crate.have >= crate.need) this.hud.toast(`${emoji} All the ${goods.toLowerCase()} is there`, 'info');
+      else {
+        this.hud.toast(reason ? `🔨 ${name}: ${reason.toLowerCase()}` : what === 'food' ? `${emoji} Your villagers need this food. Bring some later` : `${emoji} Not enough ${goods.toLowerCase()} in your store yet`, 'bad');
+        this.audio.play('error');
+      }
       return;
     }
     const spot = siteSpot(this.state, kind);
@@ -2532,6 +2550,7 @@ class Game {
     }
     if (now - this.lastHud > 120) {
       this.lastHud = now;
+      this.renderer.words.goal = this.goalWords();
       this.hud.update(this.state);
       this.syncCover();
       // A strip about something else: the label of what was tapped before goes.
