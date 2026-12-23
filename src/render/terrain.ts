@@ -17,7 +17,7 @@ import { LAMP } from './harbour';
 import type { LandmarkSite } from '../sim/landmarks';
 import { onPad, padAt } from './landmarks';
 import { LAND_BORDER, LAND_RES, readLand, type LandFile } from './landfile';
-import { gunzip } from './models';
+import { fetchWithPreload, gunzip } from './models';
 import { isGzip } from './pack';
 
 const smooth = (a: number, b: number, x: number): number => {
@@ -28,7 +28,7 @@ const smooth = (a: number, b: number, x: number): number => {
 /** Fetches the baked land. */
 export async function loadLand(baseUrl: string): Promise<LandFile> {
   const file = packFile('land.bin');
-  const response = await fetch(`${baseUrl}${file}`);
+  const response = await fetchWithPreload(`${baseUrl}${file}`);
   if (!response.ok) throw new Error(`${file}: ${response.status}`);
   let buffer = await response.arrayBuffer();
   if (isGzip(new Uint8Array(buffer))) buffer = await gunzip(buffer);

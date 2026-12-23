@@ -1869,7 +1869,7 @@ export class GameRenderer {
     // The place of a Great Work before its first step: from then on it is drawn apart (see greatworkview.ts).
     if (isGreatWork(kind)) return 'construction_site';
     const look = lookModel(kind, era, hash2(x, y, seed + 461));
-    return look ? this.models.resolve(look) : modelFor(kind, x, y, seed);
+    return this.models.resolve(look ?? modelFor(kind, x, y, seed));
   }
 
   private pool(key: string): ModelPool {

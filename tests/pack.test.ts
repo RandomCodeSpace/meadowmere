@@ -8,7 +8,7 @@ import parts from '../art/parts.json';
 import buildSource from '../src/ui/build.ts?raw';
 import hudSource from '../src/ui/hud.ts?raw';
 import {
-  ALL_PACK_FILES, BASE_PACK_FILE, LANDMARK_PACK_FILE, agePackFile, allModelKeys, greatWorkModelKeys, greatWorkOf, greatWorkPackFile, isLandmarkModel,
+  ALL_PACK_FILES, BASE_PACK_FILE, FESTIVAL_PACK_FILE, LANDMARK_PACK_FILE, agePackFile, allModelKeys, greatWorkModelKeys, greatWorkOf, greatWorkPackFile, isFestivalModel, isLandmarkModel,
   landmarkModelKeys, decodePack, isGzip, packAgeOf, thumbnailKeys,
 } from '../src/render/pack';
 import { BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, ERAS, FAR_MODELS, GREAT_WORK_KINDS, type BuildingKind } from '../src/sim/defs';
@@ -214,7 +214,7 @@ describe('model pack', () => {
         seen.set(m.name, fileName);
         const age = packAgeOf(m.name);
         const work = greatWorkOf(m.name);
-        expect(fileName, m.name).toBe(work ? greatWorkPackFile(work) : isLandmarkModel(m.name) ? LANDMARK_PACK_FILE : age === 0 ? BASE_PACK_FILE : agePackFile(age));
+        expect(fileName, m.name).toBe(work ? greatWorkPackFile(work) : isLandmarkModel(m.name) ? LANDMARK_PACK_FILE : isFestivalModel(m.name) ? FESTIVAL_PACK_FILE : age === 0 ? BASE_PACK_FILE : agePackFile(age));
         // Guard the base pack: no model with an `_a<1..7>` age suffix may ever land in models-base.bin.
         const suffixAge = /_a([1-7])(?:_[2-9])?(?:__|$)/.exec(m.name);
         if (suffixAge) {

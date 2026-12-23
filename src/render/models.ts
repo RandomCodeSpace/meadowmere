@@ -6,7 +6,7 @@ import { packFile } from '../assets';
 import { BOUNDARY_CORNERS, BUILDINGS, STAND_INS, familyOf, type BuildingKind, type GreatWorkKind } from '../sim/defs';
 import { LAST_AGE, ageLookOf, lookOf } from '../sim/looks';
 import { movesByItself } from './motion';
-import { BASE_PACK_FILE, LANDMARK_PACK_FILE, agePackFile, allModelKeys, decodePack, greatWorkOf, greatWorkPackFile, isGzip, isLandmarkModel, packAgeOf, splitModelKeys, type PackedModel } from './pack';
+import { BASE_PACK_FILE, FESTIVAL_PACK_FILE, LANDMARK_PACK_FILE, agePackFile, allModelKeys, decodePack, greatWorkOf, greatWorkPackFile, isFestivalModel, isGzip, isLandmarkModel, packAgeOf, splitModelKeys, type PackedModel } from './pack';
 import type { Stretch } from './shared';
 import { clusterTriangles, frontFacingTriangles, visibleTriangleSteps, type ViewSet } from './visible';
 
@@ -44,9 +44,26 @@ export function gunzip(buffer: ArrayBuffer): Promise<ArrayBuffer> {
   return next;
 }
 
+/** Takes an early parallel fetch started by index.html for `url`, if one exists. */
+export async function fetchWithPreload(url: string): Promise<Response> {
+  if (typeof window !== 'undefined') {
+    const map = (window as Window & { __mmPreload?: Record<string, Promise<Response | null>> }).__mmPreload;
+    if (map) {
+      const file = url.slice(url.lastIndexOf('/') + 1);
+      const pending = map[file];
+      if (pending) {
+        delete map[file];
+        const res = await pending;
+        if (res && res.ok) return res;
+      }
+    }
+  }
+  return fetch(url);
+}
+
 /** The pack's bytes, unwrapped from gzip when the server did not already do that. */
 async function fetchPack(url: string, onProgress?: (done: number, total: number) => void): Promise<ArrayBuffer> {
-  const response = await fetch(url);
+  const response = await fetchWithPreload(url);
   if (!response.ok) throw new Error(`${url}: ${response.status}`);
   // Count the bytes as they arrive, for the loading bar. The length is only
   // the file's own when the server did not compress it on the way.
@@ -255,9 +272,9 @@ export interface ModelPart {
   idle: boolean;
 }
 
-/** A pack that may load after the start: that of an age, the landmarks' or that of a Great Work. */
-type PackId = number | 'landmarks' | GreatWorkKind;
-const packFileOf = (id: PackId): string => id === 'landmarks' ? LANDMARK_PACK_FILE : typeof id === 'number' ? agePackFile(id) : greatWorkPackFile(id);
+/** A pack that may load after the start: that of an age, festivals, the landmarks' or that of a Great Work. */
+type PackId = number | 'festivals' | 'landmarks' | GreatWorkKind;
+const packFileOf = (id: PackId): string => id === 'landmarks' ? LANDMARK_PACK_FILE : id === 'festivals' ? FESTIVAL_PACK_FILE : typeof id === 'number' ? agePackFile(id) : greatWorkPackFile(id);
 
 /** Maximum automatic retries for a failed age pack before pausing until next start or reconnect. */
 const MAX_AGE_RETRIES = 3;
@@ -265,6 +282,8 @@ const MAX_AGE_RETRIES = 3;
 export interface LoadOptions {
   /** Ages (1..LAST_AGE) to load alongside the base pack at startup. Defaults to `[1]`. */
   ages?: readonly number[];
+  /** True when the loaded village already has festival prize decorations placed on the map. */
+  festivals?: boolean;
   onProgress?: (done: number, total: number) => void;
 }
 
@@ -313,6 +332,11 @@ export class ModelLibrary {
     return this.loadedAges.has('landmarks');
   }
 
+  /** True when the festival prizes' pack has finished loading. */
+  get hasFestivals(): boolean {
+    return this.loadedAges.has('festivals');
+  }
+
   /** True when the pack of a Great Work has finished loading. */
   hasWork(kind: GreatWorkKind): boolean {
     return this.loadedAges.has(kind);
@@ -355,6 +379,10 @@ export class ModelLibrary {
     }
     const parsed = ageLookOf(key);
     if (!parsed) {
+      if (isFestivalModel(key)) {
+        if (this.baseUrl) void this.ensureFestivals();
+        return key;
+      }
       this.resolvedCache.set(key, key);
       return key;
     }
@@ -935,6 +963,11 @@ export class ModelLibrary {
     return this.ensurePack(age, onProgress, prefetch);
   }
 
+  /** The same for the festival prize decorations: loaded on demand when a village has or wins one. */
+  ensureFestivals(onProgress?: (done: number, total: number) => void, prefetch = false): Promise<boolean> {
+    return this.ensurePack('festivals', onProgress, prefetch);
+  }
+
   /** The same for the landmarks' pack: asked for by a village that shows any. */
   ensureLandmarks(): Promise<boolean> {
     // With no network and no copy of it yet it waits until there is one: the game goes on without them.
@@ -1019,8 +1052,13 @@ export class ModelLibrary {
       const file = packFile(agePackFile(age));
       return this.ensureAge(age, (d, t) => report(file, d, t));
     });
+    const extraTasks: Promise<unknown>[] = [];
+    if (opts.festivals) {
+      const file = packFile(FESTIVAL_PACK_FILE);
+      extraTasks.push(this.ensureFestivals((d, t) => report(file, d, t)));
+    }
 
-    await Promise.all([baseTask, ...ageTasks]);
+    await Promise.all([baseTask, ...ageTasks, ...extraTasks]);
 
     const { base: baseKeys } = splitModelKeys(allModelKeys());
     for (const key of baseKeys) {

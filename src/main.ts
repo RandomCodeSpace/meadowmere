@@ -638,6 +638,9 @@ class Game {
   prefetchAges(): void {
     const models = this.renderer.models;
     for (const age of neededAges(this.state)) void models.ensureAge(age);
+    if (this.state.festivals.won.length > 0 || this.state.buildings.some((b) => Object.hasOwn(FESTIVALS, b.kind))) {
+      void models.ensureFestivals(undefined, true);
+    }
     if (this.renderer.eraAnimating || this.pendingEra !== null || this.moment.active) return;
     const next = nextAgeFor(this.state.era);
     if (next) void models.ensureAge(next, undefined, true);
@@ -2402,6 +2405,7 @@ class Game {
         }
         case 'festival': {
           const { kind, basket } = event;
+          void this.renderer.models.ensureFestivals(undefined, true);
           const hall = townHall(this.state);
           if (hall) {
             const c = centreOf(hall);
@@ -2707,6 +2711,7 @@ async function boot(): Promise<void> {
     const land = loadLand(import.meta.env.BASE_URL);
     await models.load(import.meta.env.BASE_URL, {
       ages: neededAges(loaded),
+      festivals: !!loaded?.buildings.some((b) => Object.hasOwn(FESTIVALS, b.kind)),
       onProgress: (done, total) => {
         if (fill) fill.style.transform = `scaleX(${done / total})`;
       },

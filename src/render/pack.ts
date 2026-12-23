@@ -44,9 +44,14 @@ export const AGE_PACK_FILES: readonly string[] = Array.from({ length: LAST_AGE }
 export const LANDMARK_STEPS = 4;
 /** Their models have a pack of their own: only a village that shows landmarks loads it, after the first frame. */
 export const LANDMARK_PACK_FILE = 'models-landmarks.bin';
+/** The festival prize decorations (see FESTIVALS in src/sim/defs.ts) live in a pack of their own so a fresh village does not download them before play. */
+export const FESTIVAL_PACK_FILE = 'models-festivals.bin';
 /** The models of a Great Work (see src/sim/greatworks.ts), `<name>_<step>` from 1 to 8, each with a `_far` (art/build_great_works.py), have a pack for each work: a village loads it when it begins one. */
 export const greatWorkPackFile = (kind: GreatWorkKind): string => `models-${kind}.bin`;
-export const ALL_PACK_FILES: readonly string[] = [BASE_PACK_FILE, ...AGE_PACK_FILES, LANDMARK_PACK_FILE, ...GREAT_WORK_KINDS.map(greatWorkPackFile)];
+export const ALL_PACK_FILES: readonly string[] = [BASE_PACK_FILE, ...AGE_PACK_FILES, FESTIVAL_PACK_FILE, LANDMARK_PACK_FILE, ...GREAT_WORK_KINDS.map(greatWorkPackFile)];
+
+/** True for a festival prize decoration or one of its moving parts. */
+export const isFestivalModel = (name: string): boolean => Object.hasOwn(FESTIVALS, name.split('__')[0]!);
 
 /** True for a landmark's model, its far model or one of its moving parts. */
 export const isLandmarkModel = (name: string): boolean => LANDMARK_KINDS.some((kind) => name.startsWith(`${kind}_`));
@@ -67,17 +72,22 @@ export function packAgeOf(name: string): number {
   return ageLookOf(name)?.age ?? 0;
 }
 
-/** Partitions model keys (including moving parts) into base (age 0) and one list per age 1..LAST_AGE. */
-export function splitModelKeys(keys: readonly string[]): { base: string[]; ages: Map<number, string[]> } {
+/** Partitions model keys (including moving parts) into base (age 0), festivals, and one list per age 1..LAST_AGE. */
+export function splitModelKeys(keys: readonly string[]): { base: string[]; festivals: string[]; ages: Map<number, string[]> } {
   const base: string[] = [];
+  const festivals: string[] = [];
   const ages = new Map<number, string[]>();
   for (let age = 1; age <= LAST_AGE; age++) ages.set(age, []);
   for (const key of keys) {
+    if (isFestivalModel(key)) {
+      festivals.push(key);
+      continue;
+    }
     const age = packAgeOf(key);
     if (age >= 1 && age <= LAST_AGE) ages.get(age)!.push(key);
     else base.push(key);
   }
-  return { base, ages };
+  return { base, festivals, ages };
 }
 
 export const EXTRA_MODELS = [
@@ -88,12 +98,8 @@ export const EXTRA_MODELS = [
   'duck', 'lily_pads', 'reeds', 'river_reeds', 'river_rocks', 'dog', 'cat',
   'swallow', 'pond_fish', 'rowing_boat', 'swimmer', 'floating_lantern',
   'construction_frame',
-  'woodcutter_lodge', 'woodcutter_lodge_far', 'sawmill', 'sawmill_far',
-  'stonecutter_yard', 'stonecutter_yard_far', 'timber_store', 'timber_store_far',
-  'tree_stump', 'tree_stump_pine', 'tree_stump_birch', 'felled_log', 'sapling',
-  'rock_chipped', 'rock_chipped_2', 'rock_chipped_3', 'rubble',
-  'carry_logs', 'carry_stone', 'wheelbarrow', 'tool_axe', 'tool_pickaxe', 'tool_saw',
-  'tool_shovel', 'dirt_mound', 'dirt_mound_2', 'ditch_stakes', 'ditch', 'ditch_corner',
+  'tree_stump', 'sapling',
+  'tool_shovel', 'dirt_mound',
   // The signpost on wild land that can be bought.
   'land_sign',
   // The lighthouse on its cape (src/render/harbour.ts).
