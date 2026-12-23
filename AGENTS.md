@@ -351,8 +351,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   stage and the guide.
   The guide (`guide.ts`): `guideStep` is the goal's next step, `handStep` that or, in the Hamlet era, the work there is while the
   goal waits, and later food while it is short, what the goal costs (`goalPrice`, kept from wishes) and what villagers wish for;
-  `tests/follow.test.ts`, `tests/hand-to-town.test.ts` and `tests/late-hand.test.ts` play a player who only follows it (`tests/follower.ts`:
-  what the hand points at must do something, it never goes in a circle), and
+  `tests/follow.test.ts`, `tests/hand-to-town.test.ts` and `tests/late-hand.test.ts` play a player who only follows it (`tests/follower.ts`),
+  `tests/e2e/late-hand.spec.ts` the same by taps on the screen (what the hand points at must do something: it never goes in a circle), and
   "The hand" in `docs/menus.md` has its rules (never silent while a goal or a wish can be done). It reads where its button is on every update (safe areas can arrive late and
   move the buttons), and keeps its hand and label off the button it points at and its row, and off the goal.
   `newcomer.ts` is who says hello by name on moving in: news until they have been out of the door once.

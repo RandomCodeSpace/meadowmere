@@ -1,5 +1,6 @@
 // A player who only follows the hand (tests/follower.ts) in two late cities with full stores and no Great Work begun:
-// between two things done, the hand never comes back to what it pointed at already.
+// between two things done, the hand never comes back to what it pointed at already. tests/e2e/late-hand.spec.ts plays
+// the same by taps on the screen.
 
 import { expect, it } from 'vitest';
 import { deserialize, type SaveData } from '../src/sim/save';
