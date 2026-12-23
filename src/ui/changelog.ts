@@ -14,6 +14,13 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-23m',
+    date: '23 December',
+    items: [
+      'Building sites of the Tower of Light and the Sky Lift have a flag and a bank of earth: you find them in deep snow too.',
+    ],
+  },
+  {
     id: '2026-12-23h',
     date: '23 December',
     items: [
