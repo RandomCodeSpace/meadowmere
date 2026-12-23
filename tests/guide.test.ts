@@ -6,7 +6,7 @@ import { BUILDINGS, CROPS, CROP_ORDER, ERAS, FISH_ORDER, LANDMARKS, LANDMARK_KIN
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
 import {
   ROAD_Y, TOWNHALL_X, TOWNHALL_Y, defNow, landError, landPrice, limitOf, markCanal, newGame, placeBuilding, plotIndex, plotRect, plantCrop, regionAt, refreshCapacity, improvementCost, insertBuilding, removeBuilding, xpForLevel, placementError, townHall, upgradeBuilding, waitsForRoom,
-  buildLimit, type Building, type GameState,
+  buildLimit, buildingIndex, type Building, type GameState,
 } from '../src/sim/state';
 import { firstMaker, laterMaker, orderSource, wishHelp } from '../src/ui/play';
 import { requestsOf, wishSpots } from '../src/sim/requests';
@@ -163,6 +163,42 @@ describe('the hand while the goal waits', () => {
     expect(guideStep(state, none)).toBeNull();
     return { state, field };
   }
+
+  it('leads who saves for the first hall to no new home, but for the beds that hall needs', () => {
+    const { state } = waiting();
+    // Every bed is taken, there is plenty of food, and there are coins for a cottage.
+    Object.assign(state, { level: 4, food: state.storage * 0.8, requests: { ...state.requests, slots: [] } });
+    const home = state.buildings.find((b) => b.kind === 'cottage')!;
+    Object.assign(home, { residents: 4, happiness: 90, needs: { food: 1, water: 1, jobs: 1, market: 1, beauty: 1 } });
+    // All the fields a hamlet may have, growing.
+    state.coins = 4000;
+    for (let i = 1; i < buildLimit('field', 0)!; i++) plantCrop(state, placeBy(state, 'field', -4, 7).id, 'wheat');
+    state.coins = 300;
+    const { population, homes } = ERAS[1]!.needs;
+    const step = (id: string, beds: number) => {
+      state.quest = QUESTS.findIndex((q) => q.id === id);
+      state.goalUp = -1;
+      state.housing = state.population = beds;
+      expect(currentQuest(state)!.quest.id).toBe(id);
+      return handStep(state, none);
+    };
+    const more = { tool: 'build', building: 'cottage', text: 'Beds for the new hall' };
+    const saving = [...QUESTS.filter((q) => q.saves === 1 && q.progress(state)[0] < q.progress(state)[1]).map((q) => q.id), 'village'];
+    expect(saving.length).toBeGreaterThan(3);
+    // The hall asks for so many homes, and for so many villagers in them.
+    for (const id of saving) expect(step(id, population), id).toMatchObject(more);
+    // All that the hall asks for is there, but for the villagers.
+    catchUp(state);
+    expect(buildingIndex(state).homes.length).toBeGreaterThanOrEqual(homes);
+    for (const b of buildingIndex(state).homes) Object.assign(b, { residents: 4, happiness: 90, needs: { food: 1, water: 1, jobs: 1, market: 1, beauty: 1 } });
+    Object.assign(state, { coins: 300, food: state.storage * 0.8 });
+    for (const id of saving) {
+      expect(step(id, population - 4), id).toMatchObject(more);
+      expect(JSON.stringify(step(id, population)), id).not.toContain('cottage');
+    }
+    // With any other goal another family is welcome.
+    expect(step('pop32', population)).toMatchObject({ ...more, text: 'Tap Build' });
+  });
 
   it('gathers, sows, grants a wish and lays out another field, in that order', () => {
     const { state, field } = waiting();

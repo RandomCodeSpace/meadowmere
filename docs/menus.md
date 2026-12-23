@@ -140,6 +140,7 @@ it once fell silent. So a step is only given when the one after it exists too (`
 While the village is a hamlet, and on until the first goals of the Village are done (up to its school: `learning`), the hand (`src/ui/guide.ts`) always has a next step when there is something to do: the goal's,
 or while the goal waits, what is ripe, an empty field, a wish that can be granted, one more field, one more home, what
 homes miss. Later it helps with goals and wishes only, and with food while the store holds less than five minutes of it.
+While the goal is to save for the first hall it leads to no new home, but for the beds that hall needs ("Beds for the new hall"): who is told to save is not led to spend.
 What the goal costs next (`goalPrice`) stays in the store: the hand gives no wish the wood and stone the goal is saving for,
 but the one the player asked to be shown, and collects what the goal is short of. It never leads into hunger: food for five minutes stays in the store. It says so in at
 most five words. It shows at once to a player who follows it, and after a pause to one who does not. When what it points

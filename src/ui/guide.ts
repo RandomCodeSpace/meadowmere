@@ -542,9 +542,11 @@ function workFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   if (hungry(state)) return wishFlow(state, ctx);
   // With a store nearly full of food there is enough for another family, whatever the fields give.
   const fed = state.food >= state.storage * PLENTY ? Infinity : fields * VILLAGERS_FED;
-  if (state.housing <= state.population && state.housing < Math.min(populationCap(state.era), fed) && spare >= defNow(state, 'cottage').cost) {
+  // Who is told to save is not led to spend: while a hamlet saves for its hall, only the beds that hall needs, and the hand says so.
+  const hallNeeds = hamlet(state) && hallOf(currentQuest(state)?.quest) !== undefined ? ERAS[state.era + 1]!.needs.population : Infinity;
+  if (state.housing <= state.population && state.housing < Math.min(populationCap(state.era), fed, hallNeeds) && spare >= defNow(state, 'cottage').cost) {
     const home = buildFlow(state, ctx, 'cottage');
-    if (home) return home;
+    if (home) return hallNeeds < Infinity ? forHall(home) : home;
   }
   const happier = state.happiness < HAPPY && spare >= BUILDINGS.flowerbed.cost ? needFlow(state, ctx) : null;
   // A wish costs little and pays it back.
@@ -1024,6 +1026,9 @@ function goalNeeds(state: GameState, kind: BuildingKind): string | null {
   return null;
 }
 
+/** A new home while coins are being saved for a hall: the hand says why at its first step. */
+const forHall = (step: GuideStep): GuideStep => (step.kind === 'tool' ? { ...step, text: 'Beds for the new hall' } : step);
+
 /**
  * Reaching the next era: the town hall when it can be raised, else the first
  * building the era asks for that can be built now. Waiting on villagers,
@@ -1043,7 +1048,7 @@ function eraFlow(state: GameState, ctx: GuideContext): GuideStep | null {
       const def = BUILDINGS[kind];
       if (state.level < def.level || state.era < (def.era ?? 0)) continue;
       const step = def.region && !groundOf(state, kind) ? landFlow(state, ctx, def.region, harbourOpen(state, kind)) : buildFlow(state, ctx, kind);
-      if (step) return step;
+      if (step) return def.housing ? forHall(step) : step;
     }
   }
   const techs = missingTechs(state);
