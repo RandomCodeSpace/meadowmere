@@ -142,11 +142,14 @@ While the village is a hamlet, and on until the first goals of the Village are d
 or while the goal waits, what is ripe, an empty field, a wish that can be granted, one more field, one more home, what
 homes miss. Later it helps with goals and wishes only, and with food while the store holds less than five minutes of it.
 While the goal is to save for the first hall it leads to no new home, but for the beds that hall needs ("Beds for the new hall"): who is told to save is not led to spend.
+While a hall of any age waits only for villagers (coins may still come in) and a home stands empty because nobody will move in, what that home lacks comes before
+the harvest, and the hand says why ("Water for the empty home": `emptyFlow`). Food for five minutes comes first.
 What the goal costs next (`goalPrice`) stays in the store: the hand gives no wish the wood and stone the goal is saving for,
 but the one the player asked to be shown, and collects what the goal is short of. It never leads into hunger: food for five minutes stays in the store. It says so in at
 most five words. It shows at once to a player who follows it, and after a pause to one who does not. When what it points
 at is out of sight, it points at the goal, which leads there, from below all its words. It stands right at a card, in front of the tabs.
-`tests/follow.test.ts` plays a player who does only what the hand says, and `tests/hand-to-town.test.ts` follows it as far as the Town.
+`tests/follow.test.ts` plays a player who does only what the hand says, `tests/hand-to-village.test.ts` two slow ones in nine villages up to the first
+hall, and `tests/hand-to-town.test.ts` follows it as far as the Town.
 `tests/late-hand.test.ts` follows it in two late cities and, by taps on the screen, `tests/e2e/late-hand.spec.ts` in one of them: between two things done it never points at the same thing twice.
 **The hand teaches the stroke** (`src/ui/slide.ts`; when: `strokeToShow` in `src/sim/stroke.ts`): to a player who taps fields one by one it shows, on three to
 five of them side by side (a tile of open ground between two does not matter), that one finger drawn over them takes them all. It presses down on the first, slides over the others twice and slowly, and says

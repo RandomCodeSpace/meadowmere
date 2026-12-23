@@ -352,9 +352,16 @@ const NEED_BUILDS: Record<NeedKind, readonly BuildingKind[]> = {
   food: ['field'], water: ['well'], jobs: ['market', 'coop', 'field'], market: ['market'], beauty: ['flowerbed', 'bush'],
 };
 
+/** Why the hand leads to a building when a home stands empty without it. */
+const FOR_EMPTY: Record<NeedKind, string> = {
+  food: 'Food for the empty home', water: 'Water for the empty home', jobs: 'Work for the empty home',
+  market: 'Market for the empty home', beauty: 'Flowers for the empty home',
+};
+
 /** Making homes happier: building what they miss most, by the home that misses it most. One that stands empty or shows a sign comes first. */
 function needFlow(state: GameState, ctx: GuideContext): GuideStep | null {
-  const first = wanting(state);
+  const empty = unwanted(state);
+  const first = empty ?? wanting(state);
   const homes = first ? [first] : state.buildings.filter((b) => BUILDINGS[b.kind].housing);
   const missing = NEED_ORDER.map((need) => ({
     need, lost: NEED_WEIGHTS[need] * homes.reduce((sum, b) => sum + 1 - b.needs[need], 0),
@@ -363,10 +370,18 @@ function needFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   for (const { need, home } of missing) {
     for (const kind of NEED_BUILDS[need]) {
       const step = buildFlow(state, ctx, kind, home);
-      if (step) return step;
+      if (step) return empty && step.kind === 'tool' ? { ...step, text: FOR_EMPTY[need] } : step;
     }
   }
   return null;
+}
+
+/**
+ * The hall waits for villagers, and a home stands empty because nobody will move in: what that home lacks comes before the
+ * harvest, or a slow player with a ripe field at every tap waits for ever. Food for five minutes comes first.
+ */
+function emptyFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+  return hungry(state) || !unwanted(state) ? null : needFlow(state, ctx);
 }
 
 /** Sowing an empty field: with `want`, that crop (an order asks for it); otherwise the seed in hand, or wheat. */
@@ -1031,8 +1046,9 @@ const forHall = (step: GuideStep): GuideStep => (step.kind === 'tool' ? { ...ste
 
 /**
  * Reaching the next era: the town hall when it can be raised, else the first
- * building the era asks for that can be built now. Waiting on villagers,
- * happiness, a level or coins, nothing to point at (see `goalWaiting`).
+ * building the era asks for that can be built now. Waiting on villagers, what
+ * an empty home lacks; on happiness, a level or coins, nothing to point at
+ * (see `goalWaiting`).
  */
 function eraFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const hall = townHall(state);
@@ -1051,6 +1067,8 @@ function eraFlow(state: GameState, ctx: GuideContext): GuideStep | null {
       if (step) return def.housing ? forHall(step) : step;
     }
   }
+  const people = ERAS[state.era + 1]?.needs.population ?? 0;
+  if (state.population < people && groups.every((g) => g.ready >= g.total)) return emptyFlow(state, ctx);
   const techs = missingTechs(state);
   return (techs.length > 0 ? researchFlow(state, ctx, techs) : null) ?? improveFlow(state, ctx, groups);
 }

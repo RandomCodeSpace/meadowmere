@@ -21,6 +21,7 @@ Flags:
 - `--apm <n>`: maximum actions per active minute for active styles; `casual_30m` plays 30-minute sittings at a slower pace and occasionally forgets checks, with no time passing between sittings (default `24`).
   Before every change to the goals or the first two ages look at it too: `runs[*].goalStood` is how long each goal was up, `runs[*].rewardGap` the longest time in the first two ages
   without a goal paid, a level or a villager's thanks (`tests/first-visits.test.ts` holds both). It collects from pens before it harvests, even when the village is hungry: a player who follows the hand does better.
+  The bot's players do not use the hand. A player who does is `tests/follower.ts`: see "Players who follow the hand".
 - `--stall-minutes <n>`: active minutes without goal progress before recording a stall (default `10`).
 - `--no-landmarks`: the players leave the landmarks alone, to compare the pace with and without them.
 - `--saves <folder>`: leave each village there as it stood at the start and the end of each age: `<style>-<seed>-age<1..7>-<start|end>.json`
@@ -29,6 +30,20 @@ Flags:
 - `--loopholes`: also run the generic loophole hunt (`tools/balance/loopholes.ts`) and include findings in the report.
 - `--loopholes-only`: run only the loophole hunt across saved states (fresh, early, mid, late) and exit.
 - `--out <path>`: destination path for the JSON report (default: `balance.json` in a new temporary folder; its path is printed).
+
+## Players who follow the hand
+
+`tests/follower.ts` plays somebody who only does what the hand points at, at any pace. It builds where the hand builds (`siteFor` in `src/ui/guide.ts`), and every
+test and measure with a follower must do so. Until #161 (23 December 2026) it built on the nearest free ground instead, edge to edge, where the hand left a tile of room.
+That hid two faults: fields lay scattered, so that nobody was shown the stroke, and in about one village in nine the last home stood out of reach of a well.
+So do not compare with these numbers from before it:
+
+- the minutes to the Village and the Town of every follower (quick, slow, very slow, and the one who often looks away) in #153, #158 and #160, "nobody over 90 minutes" among them;
+- what `first-minutes`, `first-half-hour`, `hand-to-town` and `late-hand` in `tests/` found up to then. All four pass with the real places too.
+
+The numbers of the bot's own players hold, the attentive one and the 30-minute player (`casual_30m`) among them: they choose their places themselves.
+In #161, with the real places, the first hall stands after 26 minutes for a quick follower (a tap every 2.5 seconds), 35 for a very slow one (every 10 seconds)
+and 36 for one who plays 40 seconds and looks away for 60 (the middle of nine villages; the slowest of all takes 41).
 
 ## Generic discovery from `defs.ts`
 
