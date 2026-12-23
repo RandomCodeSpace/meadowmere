@@ -101,6 +101,27 @@ describe('how they are drawn', () => {
     expect(asked).toHaveLength(0);
   });
 
+  it('rings the place of the Wind Garden while it waits for its first goods, and a finger finds it there', () => {
+    const { scene, frame, view } = setup();
+    // The ground as it lies on the screen, ten pixels a tile.
+    const project = (x: number, y: number): { x: number; y: number } => ({ x: x * 10, y: y * 10 });
+    const at = windGardenSite(newGame(7))!;
+    const touch = (dx: number, dy: number) => view.pick(at.x * 10 + dx, at.z * 10 + dy, 10, project);
+    frame({}, 0);
+    expect(touch(0, 0)).toBeNull();
+    view.gardenOpen = true;
+    frame({}, 1);
+    expect(scene.children).toHaveLength(1);
+    expect(touch(0, 0)).toBe('wind_garden');
+    expect(touch(12, 8)).toBe('wind_garden');
+    expect(touch(200, 0)).toBeNull();
+    // Off the screen, or from high up, it draws nothing.
+    frame({}, 2, false, false);
+    expect(scene.children).toHaveLength(0);
+    frame({}, 3, true);
+    expect(scene.children).toHaveLength(0);
+  });
+
   it('has the models of one in time for its first step: it asks when the place is chosen, and draws nothing yet', () => {
     const { scene, asked, frame, view } = setup();
     frame({ tower_of_light: { step: 0, x: 40, y: 40 } }, 0);

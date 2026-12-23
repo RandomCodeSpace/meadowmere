@@ -1,6 +1,6 @@
 // Marks on the ground while a building is in hand that a villager wishes for:
-// a ring round their home, and every free tile by it where it counts. One
-// draw, none while there is nothing to mark.
+// a ring round their home, and every free tile by it where it counts; or for a
+// Great Work, the ground where it fits. One draw, none while there is nothing to mark.
 
 import * as THREE from 'three';
 import { BUILDINGS, MAP_W } from '../sim/defs';
@@ -58,17 +58,19 @@ export class Spots {
     this.marked = !!spots;
     if (!spots) return;
     const { home, tiles } = spots;
-    const { w, h } = BUILDINGS[home.kind];
     const m = new THREE.Matrix4();
-    this.mesh.setMatrixAt(0, m.makeScale(w + ROUND_HOME, 1, h + ROUND_HOME).setPosition(home.x + w / 2, 0.036, home.y + h / 2));
-    this.mesh.setColorAt(0, HOME);
-    const n = Math.min(tiles.length, MOST - 1);
-    for (let i = 0; i < n; i++) {
-      const tile = tiles[i]!;
-      this.mesh.setMatrixAt(i + 1, m.makeTranslation((tile % MAP_W) + 0.5, 0.036, Math.floor(tile / MAP_W) + 0.5));
-      this.mesh.setColorAt(i + 1, FREE);
+    let n = 0;
+    if (home) {
+      const { w, h } = BUILDINGS[home.kind];
+      this.mesh.setMatrixAt(n, m.makeScale(w + ROUND_HOME, 1, h + ROUND_HOME).setPosition(home.x + w / 2, 0.036, home.y + h / 2));
+      this.mesh.setColorAt(n++, HOME);
     }
-    this.mesh.count = n + 1;
+    for (const tile of tiles) {
+      if (n === MOST) break;
+      this.mesh.setMatrixAt(n, m.makeTranslation((tile % MAP_W) + 0.5, 0.036, Math.floor(tile / MAP_W) + 0.5));
+      this.mesh.setColorAt(n++, FREE);
+    }
+    this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.mesh.instanceColor!.needsUpdate = true;
   }

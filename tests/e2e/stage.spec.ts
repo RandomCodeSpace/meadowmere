@@ -452,7 +452,7 @@ test('on the smallest phone everything along the top and in the strips keeps apa
   expect(await cutOff(page, [...LANDMARK_KINDS].reverse())).toEqual([]);
   for (let trip = 0; trip < 12 && await crates.count() > 0; trip++) {
     await store(BASE_STORAGE, BASE_STORAGE);
-    await page.locator('#panel [data-act="bring"]:not([disabled])').first().tap();
+    await page.locator('#panel [data-act="bring"]:not([aria-disabled])').first().tap();
   }
   await expect(crates).toHaveCount(0);
   await expect(page.locator('#panel .at-work')).toBeVisible();

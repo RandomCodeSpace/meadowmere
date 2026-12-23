@@ -817,11 +817,11 @@ const BUILDING_ROWS: Record<FirstKind, BuildingRow> = {
   // The place of a Great Work (see GREAT_WORKS): it costs nothing, there is one of each, and it can be moved like anything else.
   tower_of_light: {
     name: 'Tower of Light', emoji: '🌟', w: 3, h: 3, cost: 0, level: 1, era: 4, gift: true, category: null, xp: 0,
-    desc: 'A Great Work in eight steps, built with what your stores have over.',
+    desc: 'A Great Work in eight steps. Goods from your stores build it.',
   },
   sky_lift: {
     name: 'Sky Lift', emoji: '☁️', w: 3, h: 3, cost: 0, level: 1, era: 6, gift: true, category: null, xp: 0,
-    desc: 'A Great Work in eight steps, built with what your stores have over.',
+    desc: 'A Great Work in eight steps. Goods from your stores build it.',
   },
   rock: {
     name: 'Rocks', emoji: '🪨', w: 1, h: 1, category: null, level: 99, cost: 10, xp: 0,
@@ -2342,7 +2342,7 @@ export interface BuildStep {
   seconds: number;
 }
 /** The villagers keep the food they eat in this many minutes: nothing they build together takes it. */
-export const KEEP_FOOD_MINUTES = 3;
+export const KEEP_FOOD_MINUTES = 5;
 /** A trip to a site is worth the way from this share of a full store on, or with the last that is missing. */
 export const TRIP_MIN = 0.25;
 

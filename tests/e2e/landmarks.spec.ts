@@ -99,10 +99,13 @@ test('a new village sees its ruins, and a tap on one opens its strip and takes g
   const crate = (what: string): Locator => panel.locator(`[data-act="bring"][data-what="${what}"]`);
   const { food, wood } = LANDMARKS.hollow_tree.steps[0].goods;
   await expect(crate('food')).toBeEnabled();
-  await expect(crate('wood')).toBeDisabled();
+  // It is pale, and says why.
+  await expect(crate('wood')).toHaveAttribute('aria-disabled', 'true');
+  await crate('wood').click({ force: true });
+  await expect(page.locator('#toasts')).toContainText('Not enough wood in your store yet');
   const had = await page.evaluate(() => { const { food, coins } = (window as GameWindow).meadowmere!.state; return { food, coins }; });
   await crate('food').click();
-  await expect(crate('food')).toBeDisabled();
+  await expect(crate('food')).toHaveAttribute('aria-disabled', 'true');
   const has = await page.evaluate(() => { const { food, coins } = (window as GameWindow).meadowmere!.state; return { food, coins }; });
   expect(had.food - has.food).toBeCloseTo(food!, 0);
   expect(has.coins).toBeGreaterThanOrEqual(had.coins);

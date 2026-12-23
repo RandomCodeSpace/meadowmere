@@ -28,7 +28,7 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 
 | Tap | Opens |
 |---|---|
-| the town hall | the next hall: one tile per group with its count, villagers, happiness, level and the price |
+| the town hall | in the first minutes only one sentence; then the next hall: one tile per group with its count, villagers, happiness, level and the price |
 | the school | what it teaches, see below |
 | the goal's flag | what the village asks for now and what villagers wish for, with the season's festival last, each with "Go", or "Give" when the goods are there (a new player's flag shows the way at once) |
 | a villager with a letter | the wishes, theirs first: what each asks for, what it brings, and "Give" or "Show me" |
@@ -61,10 +61,11 @@ What a building does by itself is switched on the building, not here.
 One strip (`src/ui/landmark.ts`). Over it stand the name, one line of story, at most twelve words, and the gift with its
 picture. In the row are the steps as pictures of the place itself with the present one larger: all four of a landmark, of a
 Great Work how it stands and what it will be, with "4/8" beside its name. Then one crate for each thing the next step takes,
-with how much of it is there. **A crate is green while the stores can spare a load; a tap brings it.** A bar and the time
+with how much of it is there. **A crate is green while the stores can spare a load; a tap brings it.** A tap on a pale one says why nothing can come. A bar and the time
 that is left stand beside them: the work goes on as far as the goods reach. What is not open yet says the one thing it waits
 for. A Great Work that takes land first says "Choose a place": its card is then the first in Build, under Pretty,
-which opens on it, and costs nothing.
+which opens on it, and costs nothing. With it in hand the camera goes to the free ground nearest to the hall, and the tiles it may stand on are green.
+The Wind Garden has its place in the sea: a ring on the water, until its first step stands.
 One small sign stands beside a place that goods can be brought to, one for all such places, and each has its pin on the map; none while there is nothing to bring.
 
 ## The map is the world
@@ -94,7 +95,7 @@ nearest free spot (`spread` in `src/ui/map.ts`), never on each other or on a but
 ## Labels in the village
 
 A tree, a crop, an animal or a villager gets a label, not a strip (`src/ui/labels.ts`): its name, at most four facts and
-at most one button. No sign shows through it, and it goes when a strip opens. It has no box and no close button, and takes no touch but on its button: a tap anywhere else puts it away.
+at most one button. That of a crop is Harvest when it is ripe and there is room for it, else the way to its field's strip. No sign shows through it, and it goes when a strip opens. It has no box and no close button, and takes no touch but on its button: a tap anywhere else puts it away.
 
 ## Buttons
 
@@ -117,8 +118,13 @@ it once fell silent. So a step is only given when the one after it exists too (`
 
 - It points at the part of a building that shows: behind a higher roof that is further up or to a side (`pointOn` in the renderer).
 - "Show me" on a wish brings the map to the home and leads to the end of that wish before anything else (`GuideContext.wish`).
-- When a store is nine tenths full and the goal waits, it leads to the old place or the Great Work that can take the goods,
-  and to the crate there (`fullFlow`); or to a place for a Great Work that has none yet.
+- When a store is seven tenths full and the goal waits, it leads to the old place or the Great Work that can take the goods,
+  and to the crate there (`fullFlow`); or to a place for a Great Work that has none yet. In the first age only food goes there, from
+  nine tenths on. What the goal is saving for stays, and so does the villagers' food for five minutes.
+- With a Great Work in hand the camera goes to the free ground nearest to the hall, green tiles show where it fits, and the
+  hand points at one (`roomForWork`). The Wind Garden has a ring on the water until its first step stands: a tap there opens it.
+- A market goes where it reaches the homes, by one that wishes for it (`servedHome`). When no more may be built, "Show me"
+  leads to moving the one there is. The coins for land stay in the purse while a plot is the goal; fish bring some meanwhile.
 - With something in hand that a villager wishes for by their home, a ring marks the home and green tiles the ground
   that counts (`wishSpots`, `src/render/spots.ts`).
 - Over a label it waits until the player has read it. It says "Tap to close" only when something waits behind the strip,
@@ -126,10 +132,14 @@ it once fell silent. So a step is only given when the one after it exists too (`
 
 While the village is a hamlet the hand (`src/ui/guide.ts`) always has a next step when there is something to do: the goal's,
 or while the goal waits, what is ripe, an empty field, a wish that can be granted, one more field, one more home, what
-homes miss. Later it helps with goals and wishes only. It never leads into hunger: food for five minutes stays in the store. It says so in at
+homes miss. Later it helps with goals and wishes only, and with food while the store holds less than five minutes of it.
+What the goal costs next (`goalPrice`) stays in the store: the hand gives no wish the wood and stone the goal is saving for,
+but the one the player asked to be shown, and collects what the goal is short of. It never leads into hunger: food for five minutes stays in the store. It says so in at
 most five words. It shows at once to a player who follows it, and after a pause to one who does not. When what it points
 at is out of sight, it points at the goal, which leads there. It stands right at a card, in front of the tabs.
-`tests/follow.test.ts` plays a player who does only what the hand says.
+`tests/follow.test.ts` plays a player who does only what the hand says, and `tests/hand-to-town.test.ts` follows it as far as the Town.
+`tests/late-hand.test.ts` follows it in two late cities: between two things done it never points at the same thing twice.
+A new goal that is not about one building needs its case in `guideStep`, and in `goalPrice` when it costs something.
 
 ## Small moments
 
@@ -176,13 +186,14 @@ brings and counts down, and the quiet sweep stops the work.
 ## The goal
 
 The goal keeps its words, also with a strip open. When big numbers leave no room beside its flag they are written short
-first (20.2k), and then the words go under the flag (`fit` in `src/ui/topbar.ts`). On a narrow phone the goal stands under the level.
+first (20.2k), and then the words go under the flag (`fit` in `src/ui/topbar.ts`). No sign over the village lies on them. On a narrow phone the goal stands under the level.
 
 ## Resources
 
 Coins, food and two building materials, the last three with one bar each against one limit. A tap on a number opens
 its strip: where it comes from, how much a minute, what uses it. There is no other store, and nothing is sold from it.
-While nothing in the village makes it, the strip has a button to build what does (`firstMaker` in `src/ui/play.ts`).
+While nothing in the village makes it, the strip has a button to build what does (`firstMaker` in `src/ui/play.ts`), or a
+locked one with when that opens (`laterMaker`).
 The materials can change name and picture with the era (`EraDef.materials`), so **no menu names one**: ask
 `src/ui/resources.ts`, the only file that knows how the rules store them.
 

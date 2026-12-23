@@ -3,6 +3,7 @@
 
 import { NEWEST_CHANGE, unseenChanges } from './ui/changelog';
 import type { GameAudio, Sfx } from './audio';
+import { emptyMix, worldMix, type WorldMix } from './world-mix';
 import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
 import { loadLand } from './render/terrain';
@@ -26,7 +27,7 @@ import { listWords } from './sim/seasons';
 import { fairMorningSeed } from './sim/weather';
 import { regionEra, resourceInfo } from './sim/eras';
 import { neededAges, nextAgeFor } from './sim/looks';
-import { groundFor, isParticular, storeKeeper, type Place } from './sim/places';
+import { groundFor, isParticular, roomForWork, storeKeeper, type Place } from './sim/places';
 import { edgePush, groundOffset, spanFor } from './render/view';
 import { currentQuest, isEraGoal } from './sim/quests';
 import { assignCrop, switchHands } from './sim/hands';
@@ -223,6 +224,8 @@ function lazyAudio(): GameAudio {
       if (real) real.play(name, options);
       else void load().then((a) => a.play(name, options));
     },
+    // Before the first tap there is nothing to keep going.
+    world(ask): void { real?.world(ask); },
   };
 }
 
@@ -236,6 +239,10 @@ class Game {
   private bubblePt = { x: 0, y: 0 };
   private stroke: Stroke | null = null;
   private audio = lazyAudio();
+  private lastWorldSound = 0;
+  private worldHeard = emptyMix();
+  /** What the world sounds like from where the camera is. */
+  private heardNow = (): WorldMix => worldMix(this.state, this.renderer.view, this.renderer.happening, this.worldHeard);
   private hud: Hud;
   private guide: Guide;
   /** The camera gliding to show a building the player picked (see `reveal`). */
@@ -797,7 +804,7 @@ class Game {
     }
     // Measure the palette with the previous panel out of the shared row.
     this.hud.setTool(tool);
-    if (tool.type === 'build' && isParticular(tool.kind)) this.showGround(tool.kind);
+    if (tool.type === 'build' && (isParticular(tool.kind) || isGreatWork(tool.kind))) this.showGround(tool.kind);
     if (tool.type === 'none') this.wished = 0;
     this.markWish();
   }
@@ -806,13 +813,27 @@ class Game {
   private wished = 0;
   private wishKey = '';
 
-  /** With something in hand that a villager wishes for by their home: marks the home, and the tiles by it that count. */
+  /** With something in hand that a villager wishes for by their home: marks the home, and the tiles by it that count. With a Great Work: where it fits. */
   private markWish(): void {
     const kind = this.tool.type === 'build' ? this.tool.kind : null;
     const key = kind ? `${kind}|${this.state.rev}|${this.wished}|${this.state.requests.slots.map((s) => s.request?.id ?? 0).join()}` : '';
     if (key === this.wishKey) return;
     this.wishKey = key;
-    this.renderer.setWishSpots(kind && wishSpots(this.state, kind, this.wished));
+    const room = kind && isGreatWork(kind) ? roomForWork(this.state, kind) : null;
+    this.renderer.setWishSpots(room ? { home: null, tiles: room.tiles } : kind && wishSpots(this.state, kind, this.wished));
+  }
+
+  private goalKey = '';
+  private goalAt: StageRect | null = null;
+
+  /** Where the level and the goal's words stand: no sign goes there. Measured only when they changed, before anything new is written in the frame. */
+  private goalWords(): StageRect | null {
+    const key = `${stage.width}|${stage.height}|${document.getElementById('quest')!.textContent}|${document.getElementById('ui')!.className}`;
+    if (key !== this.goalKey) {
+      this.goalKey = key;
+      this.goalAt = progressBox();
+    }
+    return this.goalAt;
   }
 
   /** What was in hand when a tap on wild land showed its price: building goes on once it is bought. */
@@ -867,7 +888,8 @@ class Game {
       this.closeBubble();
       return;
     }
-    if (act === 'clear') {
+    if (act === 'open') this.select(b);
+    else if (act === 'clear') {
       this.closeBubble();
       if (isClearableNature(b.kind) && b.id < this.state.wildBelow) this.remove(b);
       else this.hud.requestRemoval(b);
@@ -1146,7 +1168,8 @@ class Game {
     const free = this.freeArea();
     if (!free) return;
     const view = this.renderer.view;
-    const at = groundFor(this.state, kind, view.x, view.z, (x, y) => this.inSight(x, y, free));
+    // A Great Work belongs by the town, wherever the player is looking just now.
+    const at = isGreatWork(kind) ? roomForWork(this.state, kind)?.at : groundFor(this.state, kind, view.x, view.z, (x, y) => this.inSight(x, y, free));
     if (at && !this.inSight(at.x, at.y, free)) this.glideTo(at.x, at.y, free);
   }
 
@@ -1575,9 +1598,9 @@ class Game {
     this.guide.ask();
   }
 
-  /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect. */
+  /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect, and room for it. A tap on a full one shows what it waits for. */
   private gatherable(b: Building | null): boolean {
-    if (!b) return false;
+    if (!b || waitsForRoom(this.state, b)) return false;
     return isKind(b.kind, 'field') ? cropStage(this.state, b) === 3 : produceReady(this.state, b);
   }
 
@@ -1687,16 +1710,23 @@ class Game {
 
   /** Takes a Great Work in hand, to choose its place. */
   private placeWork(kind: SiteKind): void {
-    if (siteOf(this.state, kind).why === 'place') this.setTool({ type: 'build', kind: kind as BuildingKind });
+    if (siteOf(this.state, kind).why !== 'place') return;
+    this.setTool({ type: 'build', kind: kind as BuildingKind });
+    this.guide.ask();
   }
 
   /** Brings a load from the stores to a landmark or a Great Work: the work goes on as far as the goods reach. */
   private bringTo(kind: SiteKind, what: Stored): void {
     const amount = bringTo(this.state, kind, what);
     if (!amount) {
-      const { name, reason } = siteOf(this.state, kind);
-      this.hud.toast(`🔨 ${name}: ${(reason || 'your stores have nothing to spare').toLowerCase()}`, 'bad');
-      this.audio.play('error');
+      const { name, reason, crates } = siteOf(this.state, kind);
+      const crate = crates.find((c) => c.what === what);
+      const { emoji, name: goods } = resourceInfo(what, this.state.era);
+      if (crate && crate.have >= crate.need) this.hud.toast(`${emoji} All the ${goods.toLowerCase()} is there`, 'info');
+      else {
+        this.hud.toast(reason ? `🔨 ${name}: ${reason.toLowerCase()}` : what === 'food' ? `${emoji} Your villagers need this food. Bring some later` : `${emoji} Not enough ${goods.toLowerCase()} in your store yet`, 'bad');
+        this.audio.play('error');
+      }
       return;
     }
     const spot = siteSpot(this.state, kind);
@@ -2165,6 +2195,7 @@ class Game {
       return;
     }
     const c = centreOf(b);
+    if (!marker && waitsForRoom(this.state, b)) this.noRoom(b, 0);
     if (isClearableNature(b.kind)) {
       this.select(null);
       if (b.kind === 'rock') {
@@ -2520,8 +2551,13 @@ class Game {
     if (this.bubble) this.placeBubble();
 
     if (this.settings.perf) this.meter(now, raw);
+    if (now - this.lastWorldSound > 250) {
+      this.lastWorldSound = now;
+      this.audio.world(this.settings.worldSounds ? this.heardNow : null);
+    }
     if (now - this.lastHud > 120) {
       this.lastHud = now;
+      this.renderer.words.goal = this.goalWords();
       this.hud.update(this.state);
       this.syncCover();
       // A strip about something else: the label of what was tapped before goes.

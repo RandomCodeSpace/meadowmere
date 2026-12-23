@@ -57,12 +57,13 @@ import { LighthouseLight, Ships } from './harbour';
 import { Landmarks } from './landmarkview';
 import { FINISHED, type LandmarkSteps } from '../sim/landmarks';
 import { GreatWorksView, worksToLookAt } from './greatworkview';
-import { GARDEN_HALF, isGreatWork, worksToDraw, type GreatWorks } from '../sim/greatworks';
+import { GARDEN_HALF, isGreatWork, openWorks, worksToDraw, type GreatWorks } from '../sim/greatworks';
 import { isWork, openSites, siteOf, siteSpot, type SiteKind } from '../sim/sites';
 import { UNMARK_VERTEX, type ModelLibrary } from './models';
 import { POSE, choosePose, deckHeights, poseCloth, posedBody, posedHead, toWater, writeCloth, type Pose } from './poses';
 import { shadeMaterial } from './shade';
 import { Grove } from './shared';
+import type { Happening } from '../world-mix';
 
 // The camera never rotates, so its axes are constants.
 const ISO = new THREE.Vector3(1, 1, 1).normalize();
@@ -440,6 +441,9 @@ interface Words { left: number; top: number; right: number; bottom: number }
 const POINTS_ON: readonly (readonly [number, number])[] = [[0.5, 0.5], [0.7, 0.7], [0.85, 0.5], [0.5, 0.85], [0.3, 0.6], [0.6, 0.3], [0.2, 0.2]];
 /** Ground nearer to the top of the screen than this (pixels) has no sign. */
 const SIGN_TOP = 88;
+/** How far the largest sign, a wish's bubble, reaches to a side and up from the ground it belongs to (pixels). */
+const SIGN_HALF = 24;
+const SIGN_UP = 64;
 /** The bubble of a wish is this much larger than the other signs. */
 const WISH_SIZE = 2;
 /** Markers float over everything: higher than any model. */
@@ -2923,6 +2927,7 @@ export class GameRenderer {
     if (state.rev !== this.worksKey || this.lastRev < 0) {
       this.worksKey = state.rev;
       this.worksNow = worksToDraw(state);
+      this.works.gardenOpen = openWorks(state).includes('wind_garden');
     }
     return this.worksNow;
   }
@@ -3303,6 +3308,9 @@ export class GameRenderer {
     // What stands so high up the screen that its sign would lie under the numbers does not count.
     sees: (x: number, y: number): boolean => {
       const p = this.groundToScreen(x, y, 0, this.sightPt);
+      const { goal } = this.words;
+      // Nor what would have its sign on the goal's words, which can stand in two lines under the flag.
+      if (goal && p.x < goal.right + SIGN_HALF && p.y - SIGN_UP < goal.bottom) return false;
       return p.x > 12 && p.x < this.width - 12 && p.y > SIGN_TOP && p.y < this.height - this.coverBottom;
     },
   };
@@ -3357,7 +3365,7 @@ export class GameRenderer {
   }
 
   /** Where words stand over the village (pixels), a label's and the hand's: a sign under them would show through. */
-  readonly words: { label: Words | null; hand: Words | null } = { label: null, hand: null };
+  readonly words: { label: Words | null; hand: Words | null; goal: Words | null } = { label: null, hand: null, goal: null };
 
   /** True for a sign `half` its width across whose middle, `up` pixels above this point, lies under words. */
   private underWords(x: number, y: number, z: number, up: number, half: number): boolean {
@@ -4726,6 +4734,14 @@ export class GameRenderer {
     return crowded ?? { x: b.x + w / 2, y: b.y + deep / 2, h: top };
   }
 
+  /** The first of these points of the water that nothing stands before, or that is off the screen; null when all are hidden. */
+  openWater(state: GameState, points: readonly { x: number; y: number }[]): { x: number; y: number } | null {
+    return points.find(({ x, y }) => {
+      const { x: sx, y: sy } = this.groundToScreen(x, y, 0, this.touchPt);
+      return sx < 0 || sy < 0 || sx > this.width || sy > this.height || this.pickBuilding(sx, sy, state).height <= 0;
+    }) ?? null;
+  }
+
   private touchPt = { x: 0, y: 0 };
 
   /** True when what a finger touched stands in front of a creature at ground point (x, y), hiding it. */
@@ -5106,6 +5122,15 @@ export class GameRenderer {
       if (this.eraBeam?.visible) this.eraBeam.visible = false;
       if (this.eraRing?.visible) this.eraRing.visible = false;
     }
+  }
+
+  private heard: Happening = { strikes: 0, train: null };
+
+  /** What only the picture knows of what one hears (src/world-mix.ts). The same object every time. */
+  get happening(): Happening {
+    this.heard.strikes = this.atmosphere.strikes;
+    this.heard.train = this.country.sounding;
+    return this.heard;
   }
 
   get drawCalls(): number {

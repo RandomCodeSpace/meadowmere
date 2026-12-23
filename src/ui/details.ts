@@ -25,7 +25,7 @@ import {
   flow, given, limit, lookOf, priceOf, ruleName, sourcesOf, stock, stuck, type Resource,
 } from './resources';
 import { button, dyn, note, type Panel, type PanelView, type Parts } from './panel';
-import { firstMaker, roomHelp } from './play';
+import { firstMaker, laterMaker, roomHelp } from './play';
 import { moodIcon } from './topbar';
 
 export type Subject =
@@ -206,6 +206,8 @@ export class DetailsView implements PanelView {
     const barn = help?.improve;
     // Nothing makes it yet: what does, one tap away.
     const make = help || what === 'coins' ? null : firstMaker(state, what);
+    // Or what will, once the village may build it.
+    const later = help || what === 'coins' ? null : laterMaker(state, what);
     this.write(`resource|${resource}|${look.name}|${most}|${help ? `${help.text}|${barn && upgradeError(state, barn)}|${state.coins >= defNow(state, 'barn').cost}` : `${sources.join()}|${make}`}`, 'plant', () => {
       /** Opens Build with it in hand. */
       const buildButton = (kind: BuildingKind, act: string): string => button('go', act, `Build: ${defNow(state, kind).name}, ${number(defNow(state, kind).cost)} coins`,
@@ -229,7 +231,8 @@ export class DetailsView implements PanelView {
         facts: `<span class="fact">${dyn('stock')}</span>`,
         middle: `<div class="flow"><span class="from">${from}${look.wild ? icon(look.wild) : ''}</span>${dyn('gain')}<i class="arrow"></i>${icon(look.icon)}<i class="arrow"></i>`
           + `${dyn('use')}<span class="to">${uses.map((u) => `<span role="img" aria-label="${u.label}">${icon(u.icon)}</span>`).join('')}</span></div>`,
-        actions: make ? buildButton(make, 'make') : '',
+        actions: make ? buildButton(make, 'make') : later ? button('go', 'wait', `${BUILDINGS[later.kind].name}: opens ${later.era === undefined ? `at level ${later.level}` : `in the ${ERAS[later.era]!.name}`}`,
+          `${pictureOf(later.kind, this.era, this.baseUrl)}<span><b>${BUILDINGS[later.kind].name}</b><span class="price">${icon('locked')}${later.era === undefined ? icon('star') : ''}<b>${later.era === undefined ? later.level : ERAS[later.era]!.name}</b></span></span>`, ' disabled') : '',
       };
     });
     const have = Math.floor(stock(state, resource));

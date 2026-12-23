@@ -9,7 +9,7 @@ import {
 } from '../sim/defs';
 import { animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, villagerInfo, villagerName } from '../sim/inspect';
 import { requestOf } from '../sim/requests';
-import { regionAt, tileIndex, type Building, type GameState } from '../sim/state';
+import { regionAt, tileIndex, waitsForRoom, type Building, type GameState } from '../sim/state';
 import { inSea } from '../sim/shore';
 import { fishNear } from '../sim/water';
 import { formatTime } from './dom';
@@ -145,7 +145,9 @@ function standing(state: GameState, b: Building): Label | null {
     return {
       kind: 'crop', icon: iconName(c.emoji), title: c.name,
       facts: c.ready ? [] : [fact('time', formatTime(c.timeLeft), 'Time left'), ...gives, ...(c.irrigated ? [fact('water', `+${Math.round(IRRIGATION_GROWTH * 100)}%`, 'Watered by a canal')] : []), ...paceFact(c.pace)],
-      action: c.ready ? { act: 'harvest', text: 'Harvest', icon: 'sickle', label: `Harvest ${c.name.toLowerCase()}`, gains: gives, go: true } : clear([]),
+      // Its strip has the rest: a better field, a crop to keep, Clear; with a full store what makes room.
+      action: c.ready && !waitsForRoom(state, b) ? { act: 'harvest', text: 'Harvest', icon: 'sickle', label: `Harvest ${c.name.toLowerCase()}`, gains: gives, go: true }
+        : { act: 'open', text: BUILDINGS[b.kind].name, icon: 'wheat', label: `${BUILDINGS[b.kind].name}: more`, gains: [] },
     };
   }
   if (isClearableNature(b.kind)) {
@@ -158,7 +160,7 @@ function standing(state: GameState, b: Building): Label | null {
       kind: 'nature', icon: iconName(n.emoji), title: n.name,
       facts: [
         ...(n.beauty > 0 ? [fact('spring', `+${n.beauty}`, `Comfort +${n.beauty} for homes within ${n.beautyRadius} tiles`)] : []),
-        ...(wild && tree ? [fact('seedling', formatTime(TREE_REGROW_SECONDS), `Grows back in ${formatTime(TREE_REGROW_SECONDS)} on open ground`)] : []),
+        ...(wild && tree ? [fact('seedling', `back in ${formatTime(TREE_REGROW_SECONDS)}`, `Grows back in ${formatTime(TREE_REGROW_SECONDS)} on open ground`)] : []),
       ],
       action: clear(from ? [fact(from.icon, `+${count}`, `${count} ${from.name.toLowerCase()}`)] : n.refund > 0 ? [fact('coins', `+${n.refund}`, `${n.refund} coins back`)] : []),
     };

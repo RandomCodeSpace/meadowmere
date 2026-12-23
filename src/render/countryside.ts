@@ -19,6 +19,7 @@ import { BORDER, type BorderLand } from './border';
 import { nearestLane } from './harbour';
 import type { ModelLibrary } from './models';
 import type { View } from '../moment';
+import type { Train } from '../world-mix';
 import { uploadFirst } from './upload';
 import { shadeDisc, shadeMaterial } from './shade';
 
@@ -204,15 +205,19 @@ const ARRIVES = 3.6, FIRST_FROM = 15, LIGHTS = 4, LIGHT_RUN = 0.75, RISE = 3.2, 
 /** The noon sun throws a shadow this far aside for each tile of height (x, z). */
 const SHADE_X = 0.45, SHADE_Z = -0.55;
 
-/** Where the train is at a time: how many tiles short of the buffers, and whether its steam is up. */
-export function timetable(time: number): { away: number; moving: number } {
+/** So far from the buffers it whistles on its way in. */
+const WHISTLES_AT = 13;
+
+/** Where the train is at a time: how many tiles short of the buffers, whether its steam is up, and its pace (1 is the most, less than 0 on its way out). */
+export function timetable(time: number): { away: number; moving: number; pace: number } {
   const t = ((time % (2 * RIDE + STAND + AWAY)) + 2 * RIDE + STAND + AWAY) % (2 * RIDE + STAND + AWAY);
   // It slows down as it comes in, and gathers speed on its way out, backwards.
   const ease = (s: number): number => FAR_OFF * s * s * (3 - s) / 2;
-  if (t < RIDE) return { away: ease(1 - t / RIDE), moving: 1 };
-  if (t < RIDE + STAND) return { away: 0, moving: 0 };
-  if (t < 2 * RIDE + STAND) return { away: ease((t - RIDE - STAND) / RIDE), moving: 1 };
-  return { away: FAR_OFF, moving: 0 };
+  const pace = (s: number): number => s * (2 - s);
+  if (t < RIDE) return { away: ease(1 - t / RIDE), moving: 1, pace: pace(1 - t / RIDE) };
+  if (t < RIDE + STAND) return { away: 0, moving: 0, pace: 0 };
+  if (t < 2 * RIDE + STAND) return { away: ease((t - RIDE - STAND) / RIDE), moving: 1, pace: -pace((t - RIDE - STAND) / RIDE) };
+  return { away: FAR_OFF, moving: 0, pace: 0 };
 }
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -271,6 +276,7 @@ export class Countryside {
   /** What stands still, a mesh for each side of the map. */
   private still: Part[] = [];
   private train: THREE.InstancedMesh | null = null;
+  private heard = { x: 0, z: 0, pace: 0, calls: 0, away: 0 };
   private rotors: THREE.InstancedMesh | null = null;
   private airships: THREE.InstancedMesh | null = null;
   private shades: THREE.InstancedMesh | null = null;
@@ -383,6 +389,11 @@ export class Countryside {
     const u = Math.min(1, Math.max(0, t - RISE_AFTER) / RISE);
     const on = Math.max(0, t - RISE_AFTER - RISE * 0.6);
     return { up: u * u * (3 - 2 * u), along: FLIGHT_STEP * (on < 2 ? (on * on) / 4 : on - 1) };
+  }
+
+  /** The train for the ear, on screen or not: null while there is none or it stands. */
+  get sounding(): Train | null {
+    return this.train && this.heard.pace > 0 ? this.heard : null;
   }
 
   /** Where the first airship rises, for the dust it stirs up. */
@@ -554,19 +565,27 @@ export class Countryside {
   }
 
   private drive(mesh: THREE.InstancedMesh, time: number, shows: (x: number, z: number, room: number) => boolean, show: (mesh: THREE.InstancedMesh, on: boolean) => void): void {
-    let { away, moving } = timetable(time + this.trainShift);
+    let { away, moving, pace } = timetable(time + this.trainShift);
     const first = this.showing(4);
     if (first !== null) {
       // The very first train: hidden until its cue, then it comes in and whistles.
       const u = Math.min(1, first / ARRIVES);
       away = this.debut!.since === null ? FAR_OFF : FIRST_FROM * (1 - u) ** 1.7;
       moving = away < FAR_OFF ? 1 : 0;
+      // Its whistle is the cue's, not one of the timetable's.
+      pace = moving && u < 1 ? -Math.max(0.12, 1 - u) : 0;
       if (first > ARRIVES * 0.5 && this.lit === 0) {
         this.lit = 1;
         this.cues.push('whistle');
       }
     }
     const x = PLATFORM - TRAIN_FRONT - away;
+    const { heard } = this;
+    if (pace > 0 && away <= WHISTLES_AT && heard.away > WHISTLES_AT) heard.calls++;
+    heard.away = away;
+    heard.pace = Math.abs(pace);
+    heard.x = x;
+    heard.z = this.land!.railZ(x);
     const middle = x - 3.6;
     const on = away < FAR_OFF && x > -BORDER && shows(middle, this.land!.railZ(middle), 6);
     show(mesh, on);
