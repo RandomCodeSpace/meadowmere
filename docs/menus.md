@@ -116,6 +116,8 @@ the builders need one again. The quiet sweep over the strip stops the work and g
 action, not only to its first tap.** `tests/guide.test.ts` and `tests/e2e/hand.spec.ts` have a case for each place where
 it once fell silent. So a step is only given when the one after it exists too (`buildFlow` asks for ground first).
 
+- It never carries the view away from the village: what it leads to comes into sight with the town hall as near to the middle as
+  that allows (`leadTo` in `src/main.ts`, `besideHall`).
 - It points at the part of a building that shows: behind a higher roof that is further up or to a side (`pointOn` in the renderer).
 - "Show me" on a wish brings the map to the home and leads to the end of that wish before anything else (`GuideContext.wish`).
 - When a store is seven tenths full and the goal waits, it leads to the old place or the Great Work that can take the goods,
