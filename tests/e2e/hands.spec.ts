@@ -17,6 +17,7 @@ import { recompute } from '../../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, placementError, refreshCapacity, xpForLevel, type GameState,
 } from '../../src/sim/state';
+import { agesPaid } from '../helpers';
 import { SAVE_KEY, openGame, sayYes, showAt, tapMap, test, waitForGame, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -49,6 +50,7 @@ function town(): { state: GameState; school: Spot; field: Spot; coop: Spot } {
   state.xp = xpForLevel(MAX_LEVEL);
   state.coins = 20_000;
   state.buildings.find((b) => b.kind === 'townhall')!.kind = ERAS[2]!.hall;
+  agesPaid(state, 2);
   state.rev++;
   refreshCapacity(state);
   for (const tech of ['plough', 'seed_drill', 'herders', 'steam_thresher'] as const) state.known.add(tech);

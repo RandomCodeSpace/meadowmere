@@ -5,6 +5,7 @@ import { storeKeeper } from '../sim/places';
 import { requestsOf } from '../sim/requests';
 import { makersOf } from '../sim/resources';
 import { cropsIn } from '../sim/seasons';
+import { shipsOf } from '../sim/ships';
 import { takerOf, type SiteKind } from '../sim/sites';
 import { atBuildLimit, givesOf, improvementCost, improvementRefund, isReady, onWildLand, refundOf, townHall, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
 import { forecast, seasonAt, seasonDay, spellAt, spellWind, weatherAt } from '../sim/weather';
@@ -66,10 +67,12 @@ export function wishHelp(state: GameState, id: number): { give?: true; building?
   }
 }
 
-/** Something that can be paid right now and uses some of what the store is full of: a wish, a landmark or a Great Work, or a better building. */
+/** Something that can be paid right now and uses some of what the store is full of: a wish, a ship, a landmark or a Great Work, or a better building. */
 function useFor(state: GameState, what: Stored): Room | null {
   const wish = requestsOf(state).find((w) => w.give && w.what === what);
   if (wish) return { text: 'Your store is full. A villager wishes for some.', wish: wish.id };
+  const ship = shipsOf(state).find((s) => s.give && s.what === what);
+  if (ship) return { text: 'Your store is full. A ship wants some.', ship: ship.id };
   const site = takerOf(state, what);
   if (site) return { text: `Your store is full. ${site.place ? 'Choose a place for' : 'Bring some to'} the ${site.name}.`, site: site.kind };
   if (what === 'food') return null;
@@ -81,7 +84,7 @@ function useFor(state: GameState, what: Stored): Room | null {
   return { text: `Your store is full. Improve the ${BUILDINGS[better.kind].name.toLowerCase()}.`, show: better };
 }
 
-interface Room { text: string; improve?: Building; build?: BuildingKind; show?: Building; wish?: number; site?: SiteKind }
+interface Room { text: string; improve?: Building; build?: BuildingKind; show?: Building; wish?: number; ship?: number; site?: SiteKind }
 
 /** What helps when the store is full of something: using it, else what makes room. In a few words, and what to open or build for it, or nothing. */
 export function roomHelp(state: GameState, what: Stored): Room {

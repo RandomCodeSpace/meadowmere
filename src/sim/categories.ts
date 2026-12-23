@@ -1,7 +1,7 @@
 // The tabs of the build menu as rules: what is in each, in what order, and
 // whether a tab has anything the player can build yet (and if not, what opens
 // it). The names, icons and order of the tabs are CATEGORIES in defs.ts.
-import { BUILDINGS, CATEGORIES, FESTIVAL_ORDER, GREAT_WORK_KINDS, type BuildingKind, type Category, type Region } from './defs';
+import { BUILDINGS, CATEGORIES, FESTIVAL_ORDER, GREAT_WORK_KINDS, REQUEST_GIFTS, type BuildingKind, type Category, type Region } from './defs';
 import { regionsOwned } from './quests';
 import { harbourOpen, harbourPlots } from './shore';
 import { canPutUp, type GameState } from './state';
@@ -96,8 +96,8 @@ export function groupOf(kind: BuildingKind): BuildGroup {
   return BUILD_GROUPS.find((g) => g.id === id)!;
 }
 
-/** What is the village's own to put up for nothing, a Great Work or what a festival gave: the first cards of Pretty. */
-export const toPutUp = (state: GameState): BuildingKind[] => [...GREAT_WORKS_ON_LAND, ...FESTIVAL_ORDER].filter((kind) => canPutUp(state, kind));
+/** What is the village's own to put up for nothing, a Great Work, what a festival gave or a present: the first cards of Pretty. */
+export const toPutUp = (state: GameState): BuildingKind[] => [...GREAT_WORKS_ON_LAND, ...FESTIVAL_ORDER, ...REQUEST_GIFTS].filter((kind) => canPutUp(state, kind));
 
 /** Whether the village can build `kind` now as far as level and era go (land in its region aside). */
 export function kindOpen(state: GameState, kind: BuildingKind): boolean {

@@ -16,7 +16,7 @@ import { storedLook } from './resources';
 
 /** What each gift looks like. */
 const GIFT_ICONS: Record<SiteKind, IconName> = {
-  old_lighthouse: 'night', sunken_harbour: 'fishing', whale_bones: 'fish', hot_spring: 'happy', star_watch: 'star', ice_cave: 'food',
+  old_lighthouse: 'boat', sunken_harbour: 'fishing', whale_bones: 'fish', hot_spring: 'happy', star_watch: 'star', ice_cave: 'food',
   hollow_tree: 'berries', stone_circle: 'festival', water_wheel: 'axe', travellers_inn: 'orders', stone_bridge: 'caravan', ancient_gate: 'coins',
   tower_of_light: 'happy', wind_garden: 'happy', sky_lift: 'happy',
 };

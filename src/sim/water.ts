@@ -15,7 +15,7 @@ import {
   type Building, type CollectResult, type GameState,
 } from './state';
 import { cheer } from './festivals';
-import { catchMore, nightFishMore } from './research';
+import { catchMore } from './research';
 import { bySea } from './shore';
 import { dayCount, dayPhase, isNight, sunUp, timeOfDay, weatherAt } from './weather';
 
@@ -119,11 +119,10 @@ const wet = (weather: WeatherKind): boolean => WEATHER[weather].rain > 0;
 
 /**
  * How long a fish shows once it rises, in seconds: longer in wet weather and
- * at dawn and dusk, when the fish are biting (never a whole FISH_CYCLE), and
- * by `nightMore` at night, when something draws them (`nightFishMore`).
+ * at dawn and dusk, when the fish are biting (never a whole FISH_CYCLE).
  */
-export function fishStay(phase: DayPhase, weather: WeatherKind, nightMore = 0): number {
-  const stay = FISH_STAY * (wet(weather) ? FISH_BITE_WET : 1) * (twilight(phase) ? FISH_BITE_TWILIGHT : 1) * (phase === 'night' ? 1 + nightMore : 1);
+export function fishStay(phase: DayPhase, weather: WeatherKind): number {
+  const stay = FISH_STAY * (wet(weather) ? FISH_BITE_WET : 1) * (twilight(phase) ? FISH_BITE_TWILIGHT : 1);
   return Math.min(FISH_CYCLE - 2, stay);
 }
 
@@ -176,7 +175,7 @@ function fishOf(state: GameState, body: WaterBody, k: number, out: Fish): boolea
   then.longDay = state.longDay;
   const phase = dayPhase(timeOfDay(then));
   const weather = weatherAt(then);
-  const stay = fishStay(phase, weather, nightFishMore(state));
+  const stay = fishStay(phase, weather);
   if (age >= stay) return false;
   const kind = pickFish(body.river, phase, weather, hash2(place, showing, seed + 937), body.sea);
   out.place = place;
@@ -286,7 +285,7 @@ export function catchError(state: GameState, place: number): CatchError | null {
 }
 
 /** Puts a fish in the fish book; true when it is the first of its kind. */
-function logFish(state: GameState, kind: FishKind): boolean {
+export function logFish(state: GameState, kind: FishKind): boolean {
   const book = state.waterside.book;
   const first = !book[kind];
   book[kind] = (book[kind] ?? 0) + 1;

@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { ICONS_FILE, ICON_COLUMNS, iconIndex } from '../icons';
 import {
   BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CHILD_SIZE, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
-  TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, CLOTH_COLORS, CROPS, ERAS, BASE_KIND, LEVEL_OF, PATH_STYLES,
+  TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, CLOTH_COLORS, CROPS, ERAS, BASE_KIND, LEVEL_OF, PATH_STYLES, SHIPS,
   isKind, GREAT_WORK_STEPS, GREAT_WORK_TILES, type GreatWorkKind, type LandmarkKind, type BuildingKind, type CropKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
@@ -38,6 +38,7 @@ import { Birds, Fireflies, FogBanks, LampGlows, MAX_FIREFLIES, Rain, WindCurls }
 import { Atmosphere, skyBackdrop, type SwayShape } from './sky';
 import { emptySky, isNight, skyAt, type Sky } from '../sim/weather';
 import { automated } from '../sim/hands';
+import { shipError, shipPicture } from '../sim/ships';
 import { requestPicture, type WishSpots } from '../sim/requests';
 import { buildTime, reachMore } from '../sim/research';
 import { seaFog } from '../sim/vista';
@@ -126,6 +127,9 @@ const SIGN_SCALE = 1.5;
 const CART_ID = -1;
 /** A villager's marker (their wish) is listed under minus their id, which is never as low as the wagon's. */
 const markOfCitizen = (id: number): number => -id;
+/** The sign over a ship at anchor, by its place, and the mark on a place it is looking for: listed above every building's id. */
+const SHIP_ID = 1e9;
+const CHART_ID = SHIP_ID + 100;
 /** Display crates, in the order they stand in a row: beside a market while there is food in store, and in front of the merchant's wagon. */
 const CRATES: readonly string[] = ['produce_crate_wheat', 'produce_crate_eggs', 'produce_crate_wool'];
 /** The middle of the lane in front of a caravan stop, from the stop's own middle, and how high the lane lies by age (art/build_vehicles.py). */
@@ -448,6 +452,9 @@ const SIGN_UP = 64;
 const WISH_SIZE = 2;
 /** Markers float over everything: higher than any model. */
 const PICK_MARKER_HEIGHT = 99;
+/** How high over the water the sign of a ship floats, and how near its middle a finger means the ship (tiles). */
+const SHIP_SIGN_HEIGHT = 3.4;
+const SHIP_REACH = 1.6;
 /** How much nearer the viewer (tiles along x + y + height) a model must be to hide a creature, whose own body is not flat. */
 const PICK_HIDDEN = 1.5;
 
@@ -461,6 +468,10 @@ export interface Touched {
   marker?: boolean;
   /** The villager whose wish floats there. */
   citizen?: number;
+  /** The ship at anchor whose sign it is, from 0. */
+  ship?: number;
+  /** The place on a map from the sea. */
+  chart?: { x: number; y: number };
 }
 
 const tmpMatrix = new THREE.Matrix4();
@@ -1357,6 +1368,7 @@ export class GameRenderer {
   private icons = new Map<string, IconLayer>();
   private wishIcon: IconLayer;
   private merchantIcon: IconLayer;
+  private chartIcon: IconLayer;
   private caravanIcon: IconLayer;
   /** A small gear over a selected building that looks after itself, and a crate over what waits for room in the store. */
   private autoIcon: IconLayer;
@@ -1600,6 +1612,8 @@ export class GameRenderer {
     this.merchantIcon = new IconLayer(this.scene, () => iconTexture('🧳', '#fff3c4'));
     this.icons.set('wish', this.wishIcon);
     this.icons.set('merchant', this.merchantIcon);
+    this.chartIcon = new IconLayer(this.scene, () => iconTexture('🧭', '#fff3c4'));
+    this.icons.set('chart', this.chartIcon);
     this.caravanIcon = new IconLayer(this.scene, () => iconTexture('🐫', '#fff3c4'));
     this.icons.set('caravan', this.caravanIcon);
     this.autoIcon = new IconLayer(this.scene, () => iconTexture('⚙️', '#e9f8d6'));
@@ -1681,6 +1695,13 @@ export class GameRenderer {
    * that much further down the map, so its lower edges can be brought above it.
    */
   coverBottom = 0;
+
+  /** The most tiles across that this screen shows in play. */
+  widest(): number {
+    const out = { x: MAP_W / 2, z: MAP_H / 2, span: MAX_SPAN };
+    fitView(out, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, 0, this.landmarks.any ? LANDMARK_VIEW : 0);
+    return out.span;
+  }
 
   /** Where the view would be kept with `cover` pixels hidden at the bottom, written into `out`; the view itself stays. */
   fittedView(cover: number, out: { x: number; z: number; span: number }): { x: number; z: number; span: number } {
@@ -3289,6 +3310,14 @@ export class GameRenderer {
     m.z[i] = z;
   }
 
+  /** Where the ships that want something lie, for the map and the camera. */
+  shipPlaces(state: GameState): { x: number; y: number; count: number }[] {
+    return state.ships.slots.flatMap(({ ship }, i) => {
+      const berth = this.ships.berths[i];
+      return ship && berth ? [{ x: berth.x, y: berth.z, count: 1 }] : [];
+    });
+  }
+
   /** Tiles across a floating marker, which keeps a readable size on screen however far the camera is zoomed out. */
   private markerSize(): number {
     return Math.max(0.55, this.view.span * 0.055);
@@ -3370,11 +3399,11 @@ export class GameRenderer {
 
   /** True for a sign `half` its width across whose middle, `up` pixels above this point, lies under words. */
   private underWords(x: number, y: number, z: number, up: number, half: number): boolean {
-    const { label, hand } = this.words;
-    if (!label && !hand) return false;
+    const { label, hand, goal } = this.words;
+    if (!label && !hand && !goal) return false;
     const p = this.groundToScreen(x, z, y, this.labelPt);
     const under = (r: Words | null): boolean => !!r && p.x > r.left - half && p.x < r.right + half && p.y - up > r.top - half && p.y - up < r.bottom + half;
-    return under(label) || under(hand);
+    return under(label) || under(hand) || under(goal);
   }
 
   private labelPt = { x: 0, y: 0 };
@@ -3404,16 +3433,21 @@ export class GameRenderer {
     x += RIGHT.x * (across - from);
     z += RIGHT.z * (across - from);
     top += Math.sin(time * 2.2 + c.id) * 0.05;
+    this.drawBubble(markOfCitizen(c.id), x, top, z, requestPicture(state, request!), ready, time * 4 + c.id, size);
+  }
+
+  /** A bubble whose tail ends at (x, top, z), with a picture in it: what a villager or a ship wants. A tick, and a little life, when it can be given now. */
+  private drawBubble(id: number, x: number, top: number, z: number, picture: string, ready: boolean, beat: number, size: number): void {
     if (this.underWords(x, top, z, 30, 20)) return;
-    const wide = size * WISH_SIZE * (ready ? 1 + Math.sin(time * 4 + c.id) * 0.045 : 1);
+    const wide = size * WISH_SIZE * (ready ? 1 + Math.sin(beat) * 0.045 : 1);
     /** Puts a picture `up` and `right` of the tail's tip, in parts of the bubble. */
     const at = (layer: IconLayer, up: number, right: number, scale: number): void =>
       layer.push(x + (UP.x * up + RIGHT.x * right) * wide, top + UP.y * up * wide, z + (UP.z * up + RIGHT.z * right) * wide, wide * scale, this.iconFacing);
     at(this.wishIcon, (BUBBLE_TIP - 80) / 160, 0, 1);
     const middle = (BUBBLE_TIP - BUBBLE_MIDDLE) / 160;
-    at(this.pictureLayer(requestPicture(state, request!)), middle, 0, 0.56);
+    at(this.pictureLayer(picture), middle, 0, 0.56);
     if (ready) at(this.icons.get('tick')!, middle + 0.27, 0.4, 0.36);
-    this.mark(markOfCitizen(c.id), x + UP.x * middle * wide, top + UP.y * middle * wide, z + UP.z * middle * wide);
+    this.mark(id, x + UP.x * middle * wide, top + UP.y * middle * wide, z + UP.z * middle * wide);
   }
 
   /** Where the bubbles of this picture stand, across and up the screen: two numbers each, for the three wishes there can be. */
@@ -3454,6 +3488,19 @@ export class GameRenderer {
       const { w, h } = BUILDINGS[own.kind];
       const low = own.kind === 'field';
       this.autoIcon.push(own.x + w - (low ? 0.4 : 0.3), low ? 0.55 : 0.75, own.y + h - (low ? 0.4 : 0.3), size * 0.5, this.iconFacing);
+    }
+    // A ship that wants something: a bubble over it, as over a villager. And the place on a map from the sea, on the ground.
+    for (let i = 0; i < state.ships.slots.length; i++) {
+      const { ship } = state.ships.slots[i]!;
+      if (!ship) continue;
+      const bob = Math.sin(time * 2.6 + i * 2 + 0.4) * 0.08;
+      const berth = this.ships.berths[i];
+      if (berth) {
+        this.drawBubble(SHIP_ID + i, berth.x, SHIP_SIGN_HEIGHT + bob, berth.z, shipPicture(state, ship), shipError(state, ship) === null, time * 4 + i, size);
+      }
+      if (SHIPS[ship.kind].ask.do !== 'find') continue;
+      this.chartIcon.push(ship.x + 0.5, 0.8 + bob, ship.y + 0.5, size, this.iconFacing);
+      this.mark(CHART_ID + i, ship.x + 0.5, 0.8, ship.y + 0.5);
     }
     for (const layer of this.icons.values()) layer.end();
 
@@ -4698,8 +4745,17 @@ export class GameRenderer {
     // Just beside a marker, on open ground: the finger meant the marker.
     if (!marked && at.height === 0) marked = this.markerUnder(sx, sy, Math.max(PICK_MARKER_PX, drawn));
     if (marked < CART_ID) return { building: null, height: PICK_MARKER_HEIGHT, cart: false, marker: true, citizen: -marked };
+    if (marked >= CHART_ID) {
+      const ship = state.ships.slots[marked - CHART_ID]?.ship;
+      return { building: null, height: PICK_MARKER_HEIGHT, cart: false, marker: true, ...(ship ? { chart: { x: ship.x + 0.5, y: ship.y + 0.5 } } : {}) };
+    }
+    if (marked >= SHIP_ID) return { building: null, height: PICK_MARKER_HEIGHT, cart: false, marker: true, ship: marked - SHIP_ID };
     if (marked) return { building: state.byId.get(marked) ?? null, height: PICK_MARKER_HEIGHT, cart: marked === CART_ID, marker: true };
     if (at.building || at.cart) return at;
+    // The ship itself, while it wants something.
+    const g = this.screenToGround(sx, sy);
+    const ship = this.ships.berths.findIndex((b, i) => state.ships.slots[i]?.ship && Math.hypot(b.x - g.x, b.z - g.y) < SHIP_REACH);
+    if (ship >= 0) return { building: null, height: PICK_MARKER_HEIGHT, cart: false, ship };
     for (let i = 0; i < 8; i++) {
       const near = this.modelUnder(sx + Math.cos(i * Math.PI / 4) * PICK_SLACK_PX, sy + Math.sin(i * Math.PI / 4) * PICK_SLACK_PX, state);
       if (near.height > 0) return near;

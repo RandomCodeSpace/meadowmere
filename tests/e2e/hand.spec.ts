@@ -8,7 +8,7 @@ import { QUESTS } from '../../src/sim/quests';
 import { deserialize, serialize, type SaveData } from '../../src/sim/save';
 import { TOWNHALL_X, TOWNHALL_Y, insertBuilding, limitOf, newGame, placementError, refreshCapacity, removeBuilding, tileOwned, xpForLevel, type Building, type GameState } from '../../src/sim/state';
 import late from '../fixtures/sky-city-23h.json' with { type: 'json' };
-import { askFor } from '../helpers';
+import { ask, askFor } from '../helpers';
 import { SAVE_KEY, openGame, showAt, snapshot, tapMap, tapTool, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -246,6 +246,105 @@ test('an old place out of sight: the hand points at the goal, which leads there,
   const { at } = (await hand(page))!;
   expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, at!)).toBe('game');
 });
+
+/** What the hand says, and every button and card (not the one it means) that its words or the hand itself lie on. */
+const overOthers = (page: Page): Promise<{ words: string; on: string[] }> => page.evaluate(() => {
+  const box = (el: Element): DOMRect => el.getBoundingClientRect();
+  const root = document.getElementById('guide')!;
+  const ring = box(root.querySelector('.ring')!);
+  const tip = root.querySelector('.tip')!;
+  const words = tip.textContent ?? '';
+  const [cx, cy] = [ring.left + ring.width / 2, ring.top + ring.height / 2];
+  const on: string[] = [];
+  for (const el of document.querySelectorAll('#ui button, #ui .card, #ui .order, #ui .crate')) {
+    const r = box(el);
+    // The one it means, and the card that one is in.
+    if (!r.width || el.closest('[hidden]') || (cx > r.left && cx < r.right && cy > r.top && cy < r.bottom)) continue;
+    // Cut off by its row: only what shows of it counts.
+    const row = el.closest('.view') && box(el.closest('.view')!);
+    const [left, right] = row ? [Math.max(r.left, row.left), Math.min(r.right, row.right)] : [r.left, r.right];
+    for (const [name, part] of [['words', tip], ['hand', root.querySelector('.hand')!]] as const) {
+      const p = box(part);
+      // Right at a card the hand stands before the tabs, which the player is done with; its words never do.
+      if (name === 'hand' && el.matches('.tab')) continue;
+      if (p.width && Math.min(p.right, right) - Math.max(p.left, left) > 2 && Math.min(p.bottom, r.bottom) - Math.max(p.top, r.top) > 2) {
+        on.push(`${name} on ${(el.textContent!.trim() || el.getAttribute('aria-label') || el.className).slice(0, 40)}`);
+      }
+    }
+  }
+  return { words, on };
+});
+
+interface Asked { guide: { ask(): void }; openSite(kind: string): void; setTool(tool: unknown): void; select(b: null): void; hud: { closeSheet(): void } }
+const openThen = (page: Page, act: 'wishes' | 'crate' | 'card' | 'close'): Promise<void> => page.evaluate((act) => {
+  const game = (window as GameWindow).meadowmere! as unknown as Asked;
+  game.setTool({ type: 'none' });
+  game.select(null);
+  game.hud.closeSheet();
+  if (act === 'wishes') document.getElementById('btn-orders')!.click();
+  if (act === 'crate') game.openSite('hollow_tree');
+  if (act === 'card') game.setTool({ type: 'build', kind: 'well' });
+  if (act === 'close') document.getElementById('btn-settings')!.click();
+  game.guide.ask();
+}, act);
+
+for (const [width, height] of [[756, 352], [568, 320]] as const) {
+  test(`the hand’s words lie on no other button or card, and a button with words of its own gets none (${width}×${height})`, async ({ page }, info) => {
+    test.skip(info.project.name !== 'iphone-webkit-landscape', 'the sizes are of a phone held sideways');
+    await page.setViewportSize({ width, height });
+    const { state, home } = ground();
+    // Two wishes side by side, the first ready: its button is the last in its card, and the next card follows.
+    state.wood = 40;
+    state.food = limitOf(state, 'food');
+    state.coins = 400;
+    state.stats.filled = 1;
+    spawnCitizen(state, home);
+    home.residents = 2;
+    ask(state, 'wood', 5);
+    askFor(state, 'seat', home, 1);
+    await openAs(page, state);
+    const says = async (): Promise<string> => {
+      await expect.poll(async () => !!(await hand(page)), { timeout: 15_000 }).toBe(true);
+      // The hand bobs: looked at a few times.
+      for (let i = 0; i < 4; i++) {
+        expect((await overOthers(page)).on).toEqual([]);
+        await page.waitForTimeout(150);
+      }
+      return (await overOthers(page)).words;
+    };
+    await openThen(page, 'wishes');
+    await expect(page.locator('#panel .order')).toHaveCount(2);
+    await expect.poll(async () => (await hand(page))?.kind, { timeout: 15_000 }).toBe('sheet');
+    // The hand is a picture that is there: a longer sheet of pictures once left it empty.
+    expect(await page.evaluate(async () => {
+      const style = getComputedStyle(document.querySelector('#guide .hand .art')!);
+      const image = new Image();
+      image.src = /url\("(.*)"\)/.exec(style.backgroundImage)![1]!;
+      await image.decode();
+      const [across, down] = style.backgroundPosition.split(' ').map((v) => parseFloat(v) / 100);
+      const size = image.naturalWidth / 10;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const c = canvas.getContext('2d')!;
+      c.drawImage(image, across! * (image.naturalWidth - size), down! * (image.naturalHeight - size), size, size, 0, 0, size, size);
+      return c.getImageData(0, 0, size, size).data.filter((v, i) => i % 4 === 3 && v > 128).length / size ** 2;
+    }), 'how much of the tile the hand fills').toBeGreaterThan(0.1);
+    expect(await says()).toBe('');
+    await page.screenshot({ path: `test-results/hand-words/wishes-${width}.png` });
+    await openThen(page, 'crate');
+    await expect.poll(async () => (await overOthers(page)).words, { timeout: 15_000 }).toBe('Tap to bring it');
+    expect(await says()).toBe('Tap to bring it');
+    await page.screenshot({ path: `test-results/hand-words/crate-${width}.png` });
+    await openThen(page, 'card');
+    await expect.poll(async () => (await hand(page))?.kind, { timeout: 15_000 }).toBe('card');
+    expect(await says()).toMatch(/^Pick the /);
+    await page.screenshot({ path: `test-results/hand-words/card-${width}.png` });
+    await openThen(page, 'close');
+    await expect.poll(async () => (await hand(page))?.kind, { timeout: 15_000 }).toBe('close');
+    expect(await says()).toBe('Tap to close');
+    await page.screenshot({ path: `test-results/hand-words/close-${width}.png` });
+  });
+}
 
 test('a label goes when a strip opens', async ({ page }) => {
   const { tree } = await openVillage(page);

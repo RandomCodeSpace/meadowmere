@@ -44,6 +44,7 @@ export interface SettingsHost {
   apply(): void;
   speed(value: number): void;
   setStress(on: boolean): void;
+  phoneCheck(): void;
   backup(): Promise<string>;
   inspectBackup(code: string): Promise<BackupResult>;
   restore(state: GameState): void;

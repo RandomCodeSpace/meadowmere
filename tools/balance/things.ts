@@ -8,6 +8,7 @@ import { openWorks, workCrates, workError } from '../../src/sim/greatworks';
 import { landmarkCrates, landmarkError, openLandmarks } from '../../src/sim/landmarks';
 import { currentQuest, regionsOwned } from '../../src/sim/quests';
 import { canGive } from '../../src/sim/requests';
+import { shipsOf } from '../../src/sim/ships';
 import { openTechs, researchError } from '../../src/sim/research';
 import { canFill, caravanHere, merchantHere, swapError } from '../../src/sim/trade';
 import {
@@ -104,6 +105,8 @@ export function usefulThings(state: GameState): string[] {
               : ask.do === 'assign' || (ask.do === 'count' && ask.stat === 'traded');
     if (now) out.push(`wish ${r.kind}`);
   }
+  // The same for what a ship asks for: fish are counted above.
+  for (const s of shipsOf(state)) if (s.give || s.building || s.place) out.push(`ship ${s.kind}`);
   const wished = new Set(state.requests.slots.map((s) => s.request?.target));
   const hall = townHall(state);
   if (state.buildings.some((b: Building) => b !== hall && !wished.has(b.id) && upgradeError(state, b) === null)) out.push('improve');

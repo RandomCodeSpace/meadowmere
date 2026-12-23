@@ -227,18 +227,20 @@ def risen(by=1.5, foot=1.84):
 
 # What every building site has.
 
-def stake(x, y, h=.3, flag_=None):
-    beam((x, y, 0), (x, y, h), .035, b.light)
-    if flag_:
-        flat([(x, y, h), (x+.2, y+.02, h-.06), (x, y, h-.13)], flag_)
+def pennant(x, y, z, h, color="#F2584F"):
+    """A mast with a long flag: it shows where work goes on, in deep snow too."""
+    beam((x, y, z), (x, y, z+h), .075, b.wood)
+    flat([(x, y, z+h), (x+.8, y+.06, z+h-.21), (x, y, z+h-.44)], color)
 
 
-def roped(points):
-    """Stakes with a rope from one to the next."""
-    for x, y in points:
-        stake(x, y)
-    for (x0, y0), (x1, y1) in zip(points, points[1:]):
-        band([(x0, y0, .25), ((x0+x1)/2, (y0+y1)/2, .19), (x1, y1, .25)], .03, "#F7F1E3", lambda k: Vector((0, 0, 1)))
+def bank(colors=(EARTH, "#9C7650")):
+    """The earth from the pit, thrown up round it. Snow covers what is lower than a fifth of a tile: this stays brown."""
+    n = 14
+    for i in range(n):
+        a, e = FACE+i*tau/n, FACE+(i+1)*tau/n
+        z = .25+.05*(i % 3)
+        ring = [tuple(polar(q, w, h)) for q, h in ((1.47, 0), (1.34, z), (1.16, z-.02), (1.0, .03)) for w in (a, e)]
+        c.mesh(ring, [(2*k, 2*k+1, 2*k+3, 2*k+2) for k in range(3)], colors[i % 2])
 
 
 def blocks(x, y, z, n, colors, s=.2):
@@ -275,25 +277,18 @@ def poles(r, z0, z1, n=6, floors=(), start=0.):
         rim_light(0, 0, z-.05, r*1.12, .06, n, PLANK[1])
 
 
-def tower_ground(done=1.):
-    """The round of the foot, laid stone by stone. `done`: how much of the ring lies."""
-    disc(0, 0, .02, 1.46, EARTH, 14)
-    disc(0, 0, .03, 1.0, CLAY_D, 12)
-    n = 14
-    for i in range(round(n*done)):
-        a, e = FACE+1.2+i*tau/n, FACE+1.2+(i+.92)*tau/n
-        v = [tuple(polar(q, w, z)) for z in (.02, .13) for q, w in ((1.42, a), (1.42, e), (1.06, e), (1.06, a))]
-        c.mesh(v, [(4, 5, 6, 7), (0, 1, 5, 4), (2, 3, 7, 6), (1, 2, 6, 5), (3, 0, 4, 7)], ("#CFC8B6", "#BDB5A2", "#DAD2BE")[i % 3])
-
-
 def tower_of_light_1():
     # The round is measured out and dug; the first stones lie.
-    tower_ground(.45)
-    roped([tuple(polar(1.4, FACE+t, 0))[:2] for t in (-1.7, -1.2, -.7, -.2, .3)])
+    disc(0, 0, .03, 1.1, CLAY_D, 12)
+    bank()
+    for i in range(5):
+        a = FACE+1.5+i*.45
+        v = [tuple(polar(q, w, z)) for z in (.2, .42) for q, w in ((1.42, a), (1.42, a+.41), (1.08, a+.41), (1.08, a))]
+        c.mesh(v, [(4, 5, 6, 7), (0, 1, 5, 4), (2, 3, 7, 6), (1, 2, 6, 5), (3, 0, 4, 7)], ("#CFC8B6", "#BDB5A2", "#DAD2BE")[i % 3])
     blocks(.62, -.42, .03, 6, ("#E9E1CF", "#CFC8B6", "#BDB5A2"))
-    heap(-.55, -.55, .02, .3, "#A47C54")
+    heap(-.5, -.5, .02, .42, "#A47C54")
     beam((-.62, -.2, .02), (-.42, -.42, .66), .04, b.light)
-    stake(0, 0, .8, "#E2504A")
+    pennant(0, 0, 0, 1.75)
 
 
 def tower_of_light_2():
@@ -308,7 +303,8 @@ def tower_of_light_2():
     disc(0, 0, .24, .7, EARTH, 12)
     hoist(0, .1, .2, 2.3, 1.5, .8, turn=FACE+.5)
     blocks(.86, -1.02, .17, 5, (PEARL, PEARL_D, "#CFC8B6"), .19)
-    poles(1.0, .1, 1.05, 6, (), .4)
+    poles(1.02, .1, 1.05, 8, (.66,), .4)
+    pennant(0, .1, 2.6, .55)
 
 
 def tower_foot_plain():
@@ -759,7 +755,7 @@ def helper(x, y, z, carry=None):
 
 def collar(z, r=1.0):
     """A ring that floats round the stem's end while it grows."""
-    halo(0, 0, z, r, .09, SHELL, n=14)
+    halo(0, 0, z, r, .11, CORAL, n=14)
     rim_light(0, 0, z-.03, r+.1, .06, 14, SUN_GLOW)
     for i in range(3):
         a = FACE+i*tau/3
@@ -768,16 +764,16 @@ def collar(z, r=1.0):
 
 def sky_lift_1():
     # A ring of light on the ground shows where it will stand; helpers bring the first parts.
-    disc(0, 0, .02, 1.46, EARTH, 16)
-    rim_light(0, 0, .02, 1.3, .06, 18, GLOW, True)
-    disc(0, 0, .035, .7, CLAY_D, 12)
+    disc(0, 0, .03, 1.1, CLAY_D, 12)
+    bank()
+    rim_light(0, 0, .02, .96, .06, 14, GLOW, True)
     for i in range(6):
         a = FACE+1.0+i*.42
-        v = [tuple(polar(q, w, z)) for z in (.02, .1) for q, w in ((1.42, a), (1.42, a+.36), (1.0, a+.36), (1.0, a))]
-        c.mesh(v, [(4, 5, 6, 7), (0, 1, 5, 4), (2, 3, 7, 6), (1, 2, 6, 5), (3, 0, 4, 7)], (CREAMY, SHELL)[i % 2])
-    for x, y, col in ((.5, -.62, CORAL), (.8, -.3, SHELL), (.52, -.6, None)):
-        if col:
-            slab(x, y, .03, .34, .3, .26, col, CREAMY)
+        v = [tuple(polar(q, w, z)) for z in (.2, .4) for q, w in ((1.42, a), (1.42, a+.36), (1.06, a+.36), (1.06, a))]
+        c.mesh(v, [(4, 5, 6, 7), (0, 1, 5, 4), (2, 3, 7, 6), (1, 2, 6, 5), (3, 0, 4, 7)], (CREAMY, CORAL)[i % 2])
+    for x, y, col in ((.36, -.56, CORAL), (.7, -.2, SHELL)):
+        slab(x, y, .03, .4, .36, .38, col, "#FFB79C" if col == CORAL else CREAMY)
+    pennant(0, .1, 0, 1.75)
     helper(-.35, -.75, 1.35, APRICOT)
     helper(.75, .55, 1.75)
 
@@ -785,11 +781,12 @@ def sky_lift_1():
 def sky_lift_2():
     # The shell of the foot is closed, two petals stand.
     lift_base()
-    petals(.7, (0, 5))
+    petals(.8, (0, 5, 2, 3))
     turned([(.6, .15), (.7, .36)], 0, 0, SHELL_D, 14)
     helper(.95, -1.0, 1.35, CORAL)
     helper(-.7, -.6, 1.7, APRICOT)
-    slab(.35, -1.05, .1, .3, .26, .22, CORAL, CREAMY)
+    slab(.3, -1.12, .1, .36, .3, .34, CORAL, "#FFB79C")
+    pennant(0, 0, .2, 2.0)
 
 
 def sky_lift_3():
@@ -799,7 +796,7 @@ def sky_lift_3():
     lift_ring()
     lift_core(3.2)
     collar(3.1, .8)
-    helper(1.15, -.5, 3.3, SHELL)
+    helper(1.15, -.5, 3.3, CORAL)
     helper(-.7, -.9, 2.6)
 
 

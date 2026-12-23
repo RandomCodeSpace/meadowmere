@@ -20,6 +20,7 @@ test.use({ serviceWorkers: 'block' });
 interface Pointer {
   x: number;
   y: number;
+  /** What the hand says, or, for a button with words of its own, what that says. */
   text: string;
 }
 
@@ -29,7 +30,8 @@ function pointer(page: Page): Promise<Pointer | null> {
     const guide = document.getElementById('guide');
     if (!guide || guide.hidden) return null;
     const r = guide.querySelector('.ring')!.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2, text: guide.querySelector('.tip')!.textContent ?? '' };
+    const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+    return { x, y, text: guide.querySelector('.tip')!.textContent || document.elementFromPoint(x, y)?.closest('button')?.textContent?.trim() || '' };
   });
 }
 
@@ -144,7 +146,7 @@ test('the guide leads to wild land for sale and to its Buy button', async ({ pag
   // Asking (a tap on the goal) opens the nearest plot for sale; the pointer is on Buy.
   await askGoal(page);
   await expect(page.locator('#panel h2', { hasText: 'Wild land' })).toBeVisible();
-  await expect.poll(async () => (await pointer(page))?.text).toBe('Tap to buy');
+  await expect.poll(async () => (await pointer(page))?.text).toMatch(/^Buy/);
   const buy = (await page.locator('#panel [data-act="buy"]').boundingBox())!;
   const at = (await pointer(page))!;
   expect(at.x).toBeGreaterThan(buy.x);
@@ -211,7 +213,7 @@ test('the guide points at the wish that can be granted, and granting it leaves t
   await withWishes(page, 'order1', 2);
   await askGoal(page);
   await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
-  await expect.poll(async () => (await pointer(page))?.text).toBe('Give it');
+  await expect.poll(async () => (await pointer(page))?.text).toBe('Give');
   await expect(page.locator('.order .bubble .enough', { hasText: '2' })).toBeVisible();
   await expect(page.locator('#panel [data-act="fill"]')).toHaveCount(1);
   const at = (await pointer(page))!;
@@ -358,7 +360,7 @@ for (const installed of [false, true]) {
     if (installed) await homeScreen(page);
     await openVillage(page);
     const ringFits = async (text: string, button: string): Promise<void> => {
-      await expect.poll(async () => (await pointer(page))?.text, { message: `the guide says "${text}"`, timeout: 20_000 }).toBe(text);
+      await expect.poll(async () => (await pointer(page))?.text, { message: `the guide says "${text}"`, timeout: 20_000 }).toMatch(text);
       await expect.poll(() => ringOff(page, button), { message: `the ring on "${text}"` }).toBeNull();
     };
 
@@ -394,7 +396,7 @@ for (const installed of [false, true]) {
     await setGoal(page, 'land1');
     await askGoal(page);
     await expect(page.locator('#panel h2', { hasText: 'Wild land' })).toBeVisible();
-    await ringFits('Tap to buy', '#panel [data-act="buy"]');
+    await ringFits('Buy', '#panel [data-act="buy"]');
     await page.evaluate(() => ((window as GameWindow).meadowmere! as unknown as { select(b: unknown): void }).select(null));
     await expect(page.locator('#panel')).toBeHidden();
 
@@ -412,6 +414,6 @@ for (const installed of [false, true]) {
     });
     await askGoal(page);
     await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
-    await ringFits('Give it', '#panel [data-act="fill"]:not([disabled])');
+    await ringFits('Give', '#panel [data-act="fill"]:not([disabled])');
   });
 }

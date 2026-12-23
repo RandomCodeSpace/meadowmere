@@ -17,6 +17,8 @@ export interface Quest {
   id: string;
   text: string;
   reward: number;
+  /** Wood that comes with the coins: a welcome before the first building that asks for a lot of it. */
+  wood?: number;
   /** The building the goal asks for, when it asks for one built. */
   building?: BuildingKind;
   /** For a goal of reaching an era: which (see `eraGoal`). */
@@ -29,8 +31,10 @@ export interface Quest {
   landmark?: boolean;
   /** The Great Work a goal asks for: one of the goals of `landmark`. */
   work?: GreatWorkKind;
-  /** True while the goal is still out of reach: the ones after it come up first (see `goalIndex`). */
+  /** True while the goal is still out of reach: the ones after it come up first (see `goalIndex`). Never asked once the goal is done. */
   waits?(state: GameState): boolean;
+  /** Once it has come up no goal that waited comes before it: what is saved for it is not spent on another. */
+  stays?: boolean;
   /** One that waits steps back even when it had come up, and comes back when it no longer waits. */
   steps?: boolean;
   /** [current, target] */
@@ -189,7 +193,7 @@ export const QUESTS: Quest[] = [
   { id: 'fields3', building: 'field', text: 'Have 3 fields', reward: 40, progress: (s) => [Math.min(owned(s, 'field'), 3), 3] },
   // It asked for ten once; the id stays, for the saves that stand on it.
   { id: 'harvest10', text: 'Harvest 6 crops', reward: 50, progress: (s) => [Math.min(s.stats.harvested, 6), 6] },
-  { id: 'order1', text: "Grant a villager's wish", reward: 60, progress: (s) => [Math.min(s.stats.filled, 1), 1] },
+  { id: 'order1', text: "Grant a villager's wish", reward: 80, progress: (s) => [Math.min(s.stats.filled, 1), 1] },
   { id: 'pop8', text: 'Grow to 8 villagers', reward: 80, progress: (s) => [Math.min(s.population, 8), 8] },
   { id: 'market', building: 'market', text: 'Open a market', reward: 80, progress: (s) => [count(s, 'market'), 1] },
   { id: 'coop', building: 'coop', text: 'Build a chicken coop', reward: 60, progress: (s) => [count(s, 'coop'), 1] },
@@ -211,8 +215,8 @@ export const QUESTS: Quest[] = [
   { id: 'woodcutter', building: 'woodcutter_lodge', text: "Build a woodcutter's lodge", reward: 120, progress: (s) => [count(s, 'woodcutter_lodge'), 1] },
   // The school, early: what it teaches takes time, and the first hall raised asks for the key skills.
   { id: 'school1', building: 'school', text: 'Build a school', reward: 100, progress: (s) => [Math.min(count(s, 'school'), 1), 1] },
-  { id: 'research1', text: 'Research something at the school', reward: 100, progress: (s) => [Math.min(s.known.size, 1), 1] },
-  { id: 'barn', building: 'barn', text: 'Build a barn', reward: 200, progress: (s) => [count(s, 'barn'), 1] },
+  { id: 'research1', text: 'Research something at the school', reward: 240, wood: 12, progress: (s) => [Math.min(s.known.size, 1), 1] },
+  { id: 'barn', building: 'barn', text: 'Build a barn', reward: 200, stays: true, progress: (s) => [count(s, 'barn'), 1] },
   { id: 'orders10', text: 'Grant 10 wishes', reward: 250, waits: (s) => s.stats.filled < 7, progress: (s) => [Math.min(s.stats.filled, 10), 10] },
   // The Village opens the first improvements: until then the goals after it come up.
   { id: 'upgrade', text: 'Upgrade a cottage', reward: 250, waits: (s) => s.era < 1 || s.wood < BUILDINGS.cottage_2.improve!.wood, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
@@ -384,21 +388,31 @@ export function questInEra(quest: number, era: number): number {
   return QUESTS.findIndex((q) => q.id === moved);
 }
 
+/** True when a goal has all it asks for. */
+function done(state: GameState, quest: Quest): boolean {
+  const [current, target] = quest.progress(state);
+  return current >= target;
+}
+
 /**
  * The goal the player is on: the first that is not paid (`state.quest`), or
  * while that one waits (`Quest.waits`) the next that does not. A goal that has
  * come up stays up, unless it is one that steps back (`Quest.steps`: a landmark,
  * while its workers are busy; the key skills, while the school teaches one). A goal of using a technology is never brought
  * forward past the school's, which it builds on; a second landmark never past the first.
+ * One that `stays` keeps its place until it is done.
+ * One that is done never waits: it comes up to be paid.
  */
 export function goalIndex(state: GameState): number {
+  const up = QUESTS[state.goalUp];
+  if (up?.stays && state.goalUp > state.quest && !state.goalsPaid.includes(up.id)) return state.goalUp;
   let landmark = false;
   let other = false;
   for (let i = state.quest; i < QUESTS.length; i++) {
     const q = QUESTS[i]!;
     if (other && q.tech) break;
-    if (state.goalsPaid.includes(q.id) || (landmark && q.landmark)) continue;
-    if (!q.waits || (state.goalUp === i && !q.steps) || !q.waits(state)) return i;
+    if (state.goalsPaid.includes(q.id) || (landmark && q.landmark && !done(state, q))) continue;
+    if (!q.waits || (state.goalUp === i && !q.steps) || !q.waits(state) || done(state, q)) return i;
     if (q.landmark) landmark = true;
     else other = true;
   }
@@ -412,22 +426,31 @@ export function currentQuest(state: GameState): { quest: Quest; current: number;
   return { quest, current, target };
 }
 
+/** Pays a goal that is done, once. */
+function pay(state: GameState, quest: Quest): void {
+  state.coins += quest.reward;
+  state.wood += quest.wood ?? 0;
+  state.goalsPaid.push(quest.id);
+  state.events.push({ type: 'quest', text: quest.text, reward: quest.reward, wood: quest.wood ?? 0 });
+  addXp(state, Math.round(quest.reward / 10));
+  if (isStar(quest.id)) refreshBonuses(state);
+}
+
 export function checkQuests(state: GameState): void {
+  // An age is paid the moment its hall stands, whatever goal is up then.
+  for (let i = state.quest; i < QUESTS.length; i++) {
+    const quest = QUESTS[i]!;
+    if (quest.era !== undefined && state.era >= quest.era && !state.goalsPaid.includes(quest.id)) pay(state, quest);
+  }
   for (;;) {
     // Never paid twice: a goal brought forward, or one the list moved after where the village had got to, is passed over.
     while (state.quest < QUESTS.length && state.goalsPaid.includes(QUESTS[state.quest]!.id)) state.quest++;
     const index = goalIndex(state);
     state.goalUp = index;
     const quest = QUESTS[index];
-    if (!quest) return;
-    const [current, target] = quest.progress(state);
-    if (current < target) return;
+    if (!quest || !done(state, quest)) return;
     if (index === state.quest) state.quest++;
-    state.coins += quest.reward;
-    state.goalsPaid.push(quest.id);
-    state.events.push({ type: 'quest', text: quest.text, reward: quest.reward });
-    addXp(state, Math.round(quest.reward / 10));
-    if (isStar(quest.id)) refreshBonuses(state);
+    pay(state, quest);
   }
 }
 

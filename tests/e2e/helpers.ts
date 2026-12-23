@@ -22,7 +22,7 @@ export interface GameHandle {
   glide: unknown;
   advance(seconds: number): void;
   save(): void;
-  renderer: { groundToScreen(x: number, y: number, height?: number): { x: number; y: number } };
+  renderer: { groundToScreen(x: number, y: number, height?: number): { x: number; y: number }; shipPlaces(state: GameState): { x: number; y: number }[] };
   /** Page position (what a finger touches) of a ground point; follows the stage's turn on an upright screen. */
   pagePoint(x: number, y: number, height?: number): { x: number; y: number };
 }
@@ -114,14 +114,15 @@ export async function setState(page: Page, values: Partial<Pick<GameState, 'coin
   await page.evaluate((v) => Object.assign((window as GameWindow).meadowmere!.state, v), values);
 }
 
-/** Makes the hamlet a village, the first age in which buildings can be improved, without the celebration. */
+/** Makes the hamlet a village, the first age in which buildings can be improved, without the celebration and as if it had been paid for. */
 export async function becomeVillage(page: Page): Promise<void> {
-  await page.evaluate(() => {
+  await page.evaluate((paid) => {
     const { state } = (window as GameWindow).meadowmere!;
+    state.goalsPaid.push(...paid.filter((id) => !state.goalsPaid.includes(id)));
     state.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_2';
     state.era = 1;
     state.rev++;
-  });
+  }, QUESTS.filter((q) => q.era === 1).map((q) => q.id));
 }
 
 export const ofKind = (s: Snapshot, kind: BuildingKind): Snapshot['buildings'] => s.buildings.filter((b) => b.kind === kind);

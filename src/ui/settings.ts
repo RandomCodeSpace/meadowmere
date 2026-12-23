@@ -119,7 +119,8 @@ export class SettingsView implements PanelView {
   /** For testing on a phone: not there until the version number has been tapped five times. */
   private tests(): string {
     const { stress, baseUrl } = this.host;
-    return this.toggle('perf', 'lightning', 'Frame meter', 'Shows frames per second')
+    return card('phone-check', 'speed', 'Phone check', 'Flies over your village by itself and measures how smooth it is')
+      + this.toggle('perf', 'lightning', 'Frame meter', 'Shows frames per second')
       + `<button class="card opt${stress ? ' active' : ''}" data-act="stress" aria-pressed="${stress}" aria-label="Crowd test. Adds 500 villagers to test speed">${icon('villagers')}<span class="tag"><b>Crowd test</b></span></button>`
       + `<a class="card opt" href="${baseUrl}probe.html" aria-label="Frame-rate test page">${icon('phone')}<span class="tag"><b>Test page</b></span></a>`;
   }
@@ -165,6 +166,7 @@ export class SettingsView implements PanelView {
         host.apply();
         break;
       case 'stress': host.setStress(!host.stress); break;
+      case 'phone-check': host.phoneCheck(); break;
       case 'version': {
         const now = performance.now();
         this.taps = now - this.tappedAt < VERSION_PAUSE_MS ? this.taps + 1 : 1;

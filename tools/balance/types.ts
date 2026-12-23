@@ -185,6 +185,16 @@ export interface RunSummary {
     merchantTrades: number;
     caravansFilled: number;
     caravanCoins: number;
+    /** Ships helped, those that went without it, and what they gave in each era in coins and goods, less the worth of what they took for it. */
+    shipsHelped: number;
+    shipsMissed: number;
+    shipGain: number[];
+    /** The taxes of each era; and the coins of wishes, and of goals and caravans, less the worth of the goods given for them. */
+    taxes: number[];
+    paid: number[];
+    other: number[];
+    /** Ships helped, by kind. */
+    shipKinds: Record<string, number>;
     /** Minutes into its season at which each festival began. */
     festivals: number[];
   };
@@ -397,7 +407,7 @@ export interface LoopholeFinding {
   id: string;
   category:
     | 'build_clear' | 'upgrade_clear' | 'plant_clear' | 'move' | 'canal'
-    | 'merchant' | 'wishes' | 'festivals' | 'storage' | 'wild_regrowth' | 'save_load'
+    | 'merchant' | 'wishes' | 'festivals' | 'ships' | 'storage' | 'wild_regrowth' | 'save_load'
     | 'landmarks' | 'time_away' | 'game_speed' | 'local_clock';
   kind: 'gain' | 'loss' | 'corruption';
   severity: 'critical' | 'high' | 'medium' | 'low';
