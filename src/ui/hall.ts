@@ -50,7 +50,7 @@ export class HallView implements PanelView {
   update(panel: Panel, state: GameState): void {
     const b = this.building;
     // In the first minutes only what it is: all that the next one waits for would be a wall of zeros.
-    if (state.quest < TUTORIAL_GOALS) {
+    if (state.era === 0 && state.quest < TUTORIAL_GOALS) {
       panel.write('hall|new', 'hall', 'Town hall', () => ({
         who: pictureOf(b.kind, state.era, this.baseUrl), name: 'Town hall', middle: '<p class="about">Your village grows around it. Later you make it bigger here.</p>', over: quietHtml(b),
       }));
