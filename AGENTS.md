@@ -272,7 +272,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of
   trees and rocks the fixed camera can never see (left out on screen, kept for shadows) and makes
   their coarser far models.
-  `spots.ts` marks the home a wish is for and the tiles that count (`wishSpots`), one draw, none while absent.
+  `spots.ts` marks the home a wish is for and the tiles that count (`wishSpots`), or where a Great Work in hand fits by the hall (`roomForWork`), one draw, none while absent.
   `signs.ts` (no three.js) chooses the signs over the village: one for each cause, at most `MOST_SIGNS`, wishes first.
   The landmark and the Great Works that goods can be brought to now are one cause (`site`): the sign stays with one of them while it can.
   `storeKeeper` in `src/sim/places.ts` is the building a full store shows on; `takerOf` (`src/sim/sites.ts`) is where a full store
@@ -287,7 +287,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`models-landmarks.bin`), asked for after the first frame and kept offline once a village has them.
   **The Great Works** (`GREAT_WORK_KINDS` in `defs.ts`, `src/sim/greatworks.ts`: a tower and a lift of 3x3 tiles in the valley, a garden in
   the sea at `windGardenSite`, which the ships leave free) are built in eight steps, `<name>_1` to `_8` (their rules: `src/sim/greatworks.ts`).
-  The renderer reads `worksToDraw`; before the first step the place in the valley is a building site. `?works=5` or `?works=tower_of_light:8,sky_lift:3` shows them, whatever the village has.
+  The renderer reads `worksToDraw`; before the first step the place in the valley is a building site, and a ring on the water marks that of the garden, which a tap finds (`gardenOpen`). `?works=5` or `?works=tower_of_light:8,sky_lift:3` shows them, whatever the village has.
   The tower is 10 tiles tall and the lift 26: `glideTo` in `main.ts` goes back until all of it shows (`spanFor`).
   `greatworkview.ts` draws them as the landmarks are drawn; its table `LIGHTS` says which lamps burn at which step and light the ground, and
   `MILLS` where the one rotor of the art turns. Each has a pack of its own (`models-<name>.bin`), loaded once its place is chosen or its first goods are there.
@@ -342,7 +342,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   stage and the guide.
   The guide (`guide.ts`): `guideStep` is the goal's next step, `handStep` that or, in the Hamlet era, the work there is while the
   goal waits, and later food while it is short, what the goal costs (`goalPrice`, kept from wishes) and what villagers wish for;
-  `tests/follow.test.ts` and `tests/hand-to-town.test.ts` play a player who only follows it (`tests/follower.ts`), and
+  `tests/follow.test.ts`, `tests/hand-to-town.test.ts` and `tests/late-hand.test.ts` play a player who only follows it (`tests/follower.ts`:
+  what the hand points at must do something, it never goes in a circle), and
   "The hand" in `docs/menus.md` has its rules (never silent while a goal or a wish can be done). It reads where its button is on every update (safe areas can arrive late and
   move the buttons), and keeps its hand and label off the button it points at and its row, and off the goal.
   `newcomer.ts` is who says hello by name on moving in: news until they have been out of the door once.

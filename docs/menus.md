@@ -64,7 +64,8 @@ Great Work how it stands and what it will be, with "4/8" beside its name. Then o
 with how much of it is there. **A crate is green while the stores can spare a load; a tap brings it.** A tap on a pale one says why nothing can come. A bar and the time
 that is left stand beside them: the work goes on as far as the goods reach. What is not open yet says the one thing it waits
 for. A Great Work that takes land first says "Choose a place": its card is then the first in Build, under Pretty,
-which opens on it, and costs nothing.
+which opens on it, and costs nothing. With it in hand the camera goes to the free ground nearest to the hall, and the tiles it may stand on are green.
+The Wind Garden has its place in the sea: a ring on the water, until its first step stands.
 One small sign stands beside a place that goods can be brought to, one for all such places, and each has its pin on the map; none while there is nothing to bring.
 
 ## The map is the world
@@ -137,6 +138,7 @@ but the one the player asked to be shown, and collects what the goal is short of
 most five words. It shows at once to a player who follows it, and after a pause to one who does not. When what it points
 at is out of sight, it points at the goal, which leads there. It stands right at a card, in front of the tabs.
 `tests/follow.test.ts` plays a player who does only what the hand says, and `tests/hand-to-town.test.ts` follows it as far as the Town.
+`tests/late-hand.test.ts` follows it in two late cities: between two things done it never points at the same thing twice.
 A new goal that is not about one building needs its case in `guideStep`, and in `goalPrice` when it costs something.
 
 ## Small moments
