@@ -215,6 +215,11 @@ export function goalMood(state: GameState): boolean {
 /** Food for this many meals of every villager (five minutes) stays in the store: the hand never leads into hunger. */
 const MEALS = 10;
 const hungry = (state: GameState, taken = 0): boolean => state.population > 0 && state.food - taken < state.population * MEALS;
+/**
+ * Food comes before a building; once the player has begun with one, only when half of that food is gone. With a slow player the
+ * food swings round the line, and the hand went from Build to a ripe field and back for an hour.
+ */
+const foodFirst = (state: GameState, ctx: GuideContext): boolean => state.food < state.population * (ctx.tool.type === 'build' ? MEALS / 2 : MEALS);
 
 /**
  * The first wish that can be granted and leaves the villagers enough to eat and
@@ -352,9 +357,16 @@ const NEED_BUILDS: Record<NeedKind, readonly BuildingKind[]> = {
   food: ['field'], water: ['well'], jobs: ['market', 'coop', 'field'], market: ['market'], beauty: ['flowerbed', 'bush'],
 };
 
+/** Why the hand leads to a building when a home stands empty without it. */
+const FOR_EMPTY: Record<NeedKind, string> = {
+  food: 'Food for the empty home', water: 'Water for the empty home', jobs: 'Work for the empty home',
+  market: 'Market for the empty home', beauty: 'Flowers for the empty home',
+};
+
 /** Making homes happier: building what they miss most, by the home that misses it most. One that stands empty or shows a sign comes first. */
 function needFlow(state: GameState, ctx: GuideContext): GuideStep | null {
-  const first = wanting(state);
+  const empty = unwanted(state);
+  const first = empty ?? wanting(state);
   const homes = first ? [first] : state.buildings.filter((b) => BUILDINGS[b.kind].housing);
   const missing = NEED_ORDER.map((need) => ({
     need, lost: NEED_WEIGHTS[need] * homes.reduce((sum, b) => sum + 1 - b.needs[need], 0),
@@ -363,10 +375,18 @@ function needFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   for (const { need, home } of missing) {
     for (const kind of NEED_BUILDS[need]) {
       const step = buildFlow(state, ctx, kind, home);
-      if (step) return step;
+      if (step) return empty && step.kind === 'tool' ? { ...step, text: FOR_EMPTY[need] } : step;
     }
   }
   return null;
+}
+
+/**
+ * The hall waits for villagers, and a home stands empty because nobody will move in: what that home lacks comes before the
+ * harvest, or a slow player with a ripe field at every tap waits for ever. Food for five minutes comes first.
+ */
+function emptyFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+  return foodFirst(state, ctx) || !unwanted(state) ? null : needFlow(state, ctx);
 }
 
 /** Sowing an empty field: with `want`, that crop (an order asks for it); otherwise the seed in hand, or wheat. */
@@ -942,7 +962,7 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
   const people = peopleGoal(id);
   if (people) {
     // Hungry villagers stop paying and nobody moves in: food first.
-    if (hungry(state)) return harvestFlow(state, ctx);
+    if (foodFirst(state, ctx)) return harvestFlow(state, ctx);
     if (state.housing < people.people) return buildFlow(state, ctx, 'cottage') ?? bedsFlow(state, ctx, people.people);
     if (unhappyFor(state, people)) return needFlow(state, ctx);
   }
@@ -1031,8 +1051,9 @@ const forHall = (step: GuideStep): GuideStep => (step.kind === 'tool' ? { ...ste
 
 /**
  * Reaching the next era: the town hall when it can be raised, else the first
- * building the era asks for that can be built now. Waiting on villagers,
- * happiness, a level or coins, nothing to point at (see `goalWaiting`).
+ * building the era asks for that can be built now. Waiting on villagers, what
+ * an empty home lacks; on happiness, a level or coins, nothing to point at
+ * (see `goalWaiting`).
  */
 function eraFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const hall = townHall(state);
@@ -1051,6 +1072,8 @@ function eraFlow(state: GameState, ctx: GuideContext): GuideStep | null {
       if (step) return def.housing ? forHall(step) : step;
     }
   }
+  const people = ERAS[state.era + 1]?.needs.population ?? 0;
+  if (state.population < people && groups.every((g) => g.ready >= g.total)) return emptyFlow(state, ctx);
   const techs = missingTechs(state);
   return (techs.length > 0 ? researchFlow(state, ctx, techs) : null) ?? improveFlow(state, ctx, groups);
 }
@@ -1204,16 +1227,23 @@ type PlaceStep = Extract<GuideStep, { kind: 'place' }>;
  * The free ground nearest to where a building belongs (tile of its corner)
  * that is `good`, with a tile of room around it where there is any. Shores and
  * regions leave less choice, and something pretty may stand right by a door.
+ * A field goes right beside another: one stroke of the finger takes a row of
+ * them (see src/sim/stroke.ts), and scattered over the village it takes none.
  */
 export function siteFor(state: GameState, { building: kind, near, reach = Infinity }: PlaceStep, good: (x: number, y: number) => boolean = () => true): { x: number; y: number } | null {
   const def = BUILDINGS[kind];
   const cx = Math.round(near.x - def.w / 2);
   const cy = Math.round(near.y - def.h / 2);
   const close = !!def.region || !!def.beside || !!def.onWater || kind === 'canal' || isDecoration(kind);
+  const isField = (b: Building | null): boolean => !!b && isKind(b.kind, 'field');
+  const inRow = (x: number, y: number): boolean => [[-2, 0], [2, 0], [0, -2], [0, 2]].some(([dx, dy]) => {
+    const b = buildingAt(state, x + dx!, y + dy!);
+    return isField(b) && b!.x === x + dx! && b!.y === y + dy!;
+  });
   // Rather among the houses than nowhere.
-  return search(close) ?? (close ? null : search(true));
+  return (isKind(kind, 'field') ? search(false, true) : null) ?? search(close) ?? (close ? null : search(true));
 
-  function search(close: boolean): { x: number; y: number } | null {
+  function search(close: boolean, row = false): { x: number; y: number } | null {
     for (let r = 0; r <= 12; r++) {
       for (let y = cy - r; y <= cy + r; y++) {
         for (let x = cx - r; x <= cx + r; x++) {
@@ -1221,9 +1251,12 @@ export function siteFor(state: GameState, { building: kind, near, reach = Infini
           if (Math.hypot(x + def.w / 2 - near.x, y + def.h / 2 - near.y) > reach) continue;
           let clear = true;
           for (let ty = y - 1; ty <= y + def.h && clear && !close; ty++) {
-            for (let tx = x - 1; tx <= x + def.w && clear; tx++) if (buildingAt(state, tx, ty)) clear = false;
+            for (let tx = x - 1; tx <= x + def.w && clear; tx++) {
+              const by = buildingAt(state, tx, ty);
+              if (by && !(row && isField(by))) clear = false;
+            }
           }
-          if (!clear || (kind === 'canal' && !hasAdjacentWater(state, x, y)) || !good(x, y)) continue;
+          if (!clear || (row && !inRow(x, y)) || (kind === 'canal' && !hasAdjacentWater(state, x, y)) || !good(x, y)) continue;
           return { x, y };
         }
       }

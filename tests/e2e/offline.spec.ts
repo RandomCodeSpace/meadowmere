@@ -2,6 +2,7 @@
 // with a fresh browser context (no cache, no save from an earlier run).
 
 import { expect } from '@playwright/test';
+import { BUILD_GROUPS } from '../../src/sim/categories';
 import { LAST_AGE, lookModel, lookOf } from '../../src/sim/looks';
 import { serialize } from '../../src/sim/save';
 import { insertBuilding, newGame, TOWNHALL_X, TOWNHALL_Y } from '../../src/sim/state';
@@ -218,4 +219,44 @@ test('a village keeps drawing its newest loaded looks while the next age is stil
 
   expect(errors).toEqual([]);
   await context.close();
+});
+
+test('offline 8 seconds after the first visit, every picture on the first tab of Build is there, and an uncached picture stays quiet and recovers online', async ({ page, context }) => {
+  const began = Date.now();
+  await openGame(page);
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 15_000 });
+  const left = 8_000 - (Date.now() - began);
+  if (left > 0) await page.waitForTimeout(left);
+
+  await context.setOffline(true);
+  await page.locator('#toolbar [data-tool="build"]').tap();
+  await expect(page.locator('#palette')).toBeVisible();
+
+  // Every picture on the first tab of Build (including opening-age cards such as tavern/bakery) is a real 160 px thumbnail.
+  const firstTabCount = BUILD_GROUPS[0]!.kinds.length;
+  await expect.poll(() => page.evaluate(() => {
+    const imgs = [...document.querySelectorAll<HTMLImageElement>('#cards img.pic')];
+    return { count: imgs.length, missing: imgs.filter((i) => !i.complete || i.naturalWidth < 100).map((i) => i.getAttribute('src')) };
+  })).toEqual({ count: firstTabCount, missing: [] });
+
+  // Drop one picture from the Work tab out of the SW cache while offline: it shows a quiet 1x1 empty tile with no console error,
+  // then loads cleanly once the network is back.
+  await page.evaluate(async () => {
+    const keys = await caches.keys();
+    for (const k of keys) {
+      const cache = await caches.open(k);
+      for (const req of await cache.keys()) {
+        if (/\/thumbs\/mine_a4\.[0-9a-f]+\.png$/.test(new URL(req.url).pathname)) await cache.delete(req);
+      }
+    }
+  });
+  await page.locator('#palette [data-group="work"]').tap();
+  const mineImg = page.locator('#cards [data-kind="mine"] img.pic');
+  await expect(mineImg).toBeVisible();
+  await expect.poll(() => mineImg.evaluate((el) => ({ complete: (el as HTMLImageElement).complete, w: (el as HTMLImageElement).naturalWidth })))
+    .toEqual({ complete: true, w: 1 });
+
+  await context.setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect.poll(() => mineImg.evaluate((el) => (el as HTMLImageElement).naturalWidth >= 100)).toBe(true);
 });

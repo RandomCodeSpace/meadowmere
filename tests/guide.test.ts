@@ -9,6 +9,7 @@ import {
   buildLimit, buildingIndex, type Building, type GameState,
 } from '../src/sim/state';
 import { firstMaker, laterMaker, orderSource, wishHelp } from '../src/ui/play';
+import { eraNeeds } from '../src/sim/eras';
 import { requestsOf, wishSpots } from '../src/sim/requests';
 import { recompute } from '../src/sim/sim';
 import { makeShip } from '../src/sim/ships';
@@ -17,7 +18,7 @@ import { cartSpot } from '../src/sim/trade';
 import { activeFish, fishNear, type Fish } from '../src/sim/water';
 import { keyTechs, learn, startResearch } from '../src/sim/research';
 import { deserialize, serialize } from '../src/sim/save';
-import { tap } from './follower';
+import { putAway, tap } from './follower';
 import { ask, askFor, catchUp, put } from './helpers';
 import { buyablePlots, goalBlocker, goalMood, goalSite, goalTool, goalWaiting, guideStep, handStep, siteFor, type GuideContext, type GuideStep } from '../src/ui/guide';
 
@@ -274,6 +275,20 @@ describe('the hand while the goal waits', () => {
     expect(handStep(state, { ...none, sheet: 'settings' })).toBeNull();
   });
 
+  it('does not go from Build to a ripe field and back while the food swings round five minutes of it', () => {
+    const { state, field } = waiting();
+    field.crop!.plantedAt = -1e6;
+    const home = state.buildings.find((b) => b.kind === 'cottage')!;
+    Object.assign(home, { residents: 3, happiness: 60, needs: { food: 1, water: 1, jobs: 1, market: 1, beauty: 0 } });
+    Object.assign(state, { level: 4, population: 3, housing: 4, happiness: 60, coins: 1000, food: 30 });
+    expect(handStep(state, none)).toMatchObject({ kind: 'tool', tool: 'build', building: 'flowerbed' });
+    state.food = 29;
+    expect(handStep(state, none)).toMatchObject({ kind: 'tile', id: field.id });
+    expect(handStep(state, building('flowerbed'))).toMatchObject({ kind: 'place', building: 'flowerbed' });
+    state.food = 14;
+    expect(handStep(state, building('flowerbed'))).toMatchObject({ kind: 'tile', id: field.id });
+  });
+
   it('sees a new home that nobody wants, whatever the mood of those who live elsewhere', () => {
     const { state } = waiting();
     const far = place(state, 'cottage', -4, 7);
@@ -389,6 +404,46 @@ describe('the hand leads to the end of what can be done', () => {
     for (let y = home.y - reach; y <= home.y + reach; y++) for (let x = home.x - reach; x <= home.x + reach; x++) placeBuilding(state, 'fence', x, y);
     state.coins = BUILDINGS.market.cost - 1;
     for (const c of [none, building('well'), building('cottage')]) expect(JSON.stringify(handStep(state, c)), JSON.stringify(c.tool)).not.toContain('"well"');
+  });
+
+  it.each([0, 1, 3, 5])('brings an empty home what it lacks before the harvest, while the hall of age %i waits only for villagers', (era) => {
+    const { state, home } = village();
+    expect(removeBuilding(state, state.buildings.find((b) => b.kind === 'well')!.id)).not.toBeNull();
+    townHall(state)!.kind = ERAS[era]!.hall;
+    state.rev++;
+    recompute(state);
+    catchUp(state);
+    state.rev++;
+    const { population } = ERAS[era + 1]!.needs;
+    const full = { happiness: 90, needs: { food: 1, water: 1, jobs: 1, market: 1, beauty: 1 } };
+    for (const b of buildingIndex(state).homes) Object.assign(b, full, { residents: BUILDINGS[b.kind].housing });
+    const lacks = { residents: 0, happiness: 45, needs: { food: 1, water: 0, jobs: 1, market: 0, beauty: 0 } };
+    Object.assign(home, lacks);
+    Object.assign(state, { population: population - 1, food: population * 20, storage: population * 40, happiness: 90, coins: 1e6, wood: 1e4, stone: 1e4, level: 30, quest: QUESTS.findIndex((q) => q.era === era + 1), goalUp: -1 });
+    expect(currentQuest(state)!.quest.era).toBe(era + 1);
+    expect(eraNeeds(state, era + 1).filter((need) => !need.met).map((need) => need.kind)).toEqual(['population']);
+    const field = state.buildings.find((b) => b.crop)!;
+    field.crop!.plantedAt = -1e6;
+    const ctx: GuideContext = { tool: { type: 'none' }, selected: null };
+    expect(handStep(state, ctx)).toMatchObject({ kind: 'tool', tool: 'build', building: 'well', text: 'Water for the empty home' });
+    // Food for five minutes comes first. But the well, once begun, is not dropped when the villagers have a bite: only when half of that is gone.
+    state.food = state.population * 10 - 1;
+    expect(handStep(state, ctx)).toMatchObject({ kind: 'tile', id: field.id });
+    ctx.tool = { type: 'build', kind: 'well' };
+    expect(handStep(state, ctx)).toMatchObject({ kind: 'place', building: 'well' });
+    state.food = state.population * 5 - 1;
+    expect(handStep(state, ctx)).toMatchObject({ kind: 'tile', id: field.id });
+    putAway(ctx);
+    state.food = population * 20;
+    const wells = buildingIndex(state).wells.length;
+    lead(state, ctx, () => buildingIndex(state).wells.length > wells);
+    const well = buildingIndex(state).wells.at(-1)!;
+    expect(Math.hypot(well.x + 0.5 - home.x - 1, well.y + 0.5 - home.y - 1)).toBeLessThanOrEqual(BUILDINGS.well.waterRadius!);
+    // Now somebody will move in: nothing more is bought for that home.
+    recompute(state);
+    expect(home.needs.water).toBe(1);
+    putAway(ctx);
+    expect(JSON.stringify(handStep(state, ctx))).not.toContain('empty home');
   });
 
   it('leads to the end of a wish for a bench, a tree, flowers, a lamp or a path that costs little, in every era', () => {

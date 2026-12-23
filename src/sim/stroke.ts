@@ -12,7 +12,7 @@ const STROKE_MOST = 5;
 
 export interface Stroke {
   act: 'harvest' | 'sow';
-  /** The fields in the order in which the finger passes over them: the straight line from the middle of one to the next stays on the two. */
+  /** The fields in the order in which the finger passes over them: the straight line from the middle of one to the next crosses no more than a tile of other ground. */
   fields: Building[];
 }
 
@@ -27,14 +27,14 @@ export function strokeShown(state: GameState): void {
   state.strokeKnown = true;
 }
 
-/** Two fields that touch along an edge. */
-const touch = (a: Building, b: Building): boolean => {
+/** Two fields side by side, with a tile between them at most: open ground does nothing under the finger, and in older villages the hand left a tile round every field. */
+const beside = (a: Building, b: Building): boolean => {
   const x = Math.abs(a.x - b.x);
   const y = Math.abs(a.y - b.y);
-  return (x === 2 && y < 2) || (y === 2 && x < 2);
+  return ((x === 2 || x === 3) && y < 2) || ((y === 2 || y === 3) && x < 2);
 };
 
-/** The longest way over fields that touch, straight on where it can. */
+/** The longest way over fields side by side, straight on where it can. */
 function wayOver(fields: readonly Building[]): Building[] {
   let best: Building[] = [];
   const walk = (way: Building[]): void => {
@@ -44,7 +44,7 @@ function wayOver(fields: readonly Building[]): Building[] {
     const ahead = from && fields.find((f) => f.x - at.x === at.x - from.x && f.y - at.y === at.y - from.y);
     for (const next of ahead ? [ahead, ...fields.filter((f) => f !== ahead)] : fields) {
       if (best.length === STROKE_MOST) return;
-      if (!way.includes(next) && touch(at, next)) walk([...way, next]);
+      if (!way.includes(next) && beside(at, next)) walk([...way, next]);
     }
   };
   for (const field of fields) walk([field]);
