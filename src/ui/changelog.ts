@@ -23,6 +23,7 @@ export const CHANGELOG: ChangeEntry[] = [
       'A present is never lost: put it away, and it waits in Build, under Pretty.',
       'A new village starts with one wish at a time. Your first research brings wood for the barn.',
       'From the Green City on, people in a home you just improved may wish for a lamp, flowers, a tree or a seat beside it. They always give you a present.',
+      'Building sites of the Tower of Light and the Sky Lift have a flag and a bank of earth: you find them in deep snow too.',
     ],
   },
   {
