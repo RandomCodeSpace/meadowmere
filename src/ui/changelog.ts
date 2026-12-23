@@ -20,6 +20,7 @@ export const CHANGELOG: ChangeEntry[] = [
       'While you save for your first town hall, what you do all the time pays too: wishes, harvests and animals bring small rewards.',
       'After the first town hall the hand goes on with you: a better cottage, a stone yard, a better lodge for more wood, and then the school.',
       'Level 5 comes sooner.',
+      'The hand leads to land by the old road when the caravan stop has no place yet.',
     ],
   },
   {

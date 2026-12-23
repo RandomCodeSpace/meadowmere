@@ -119,29 +119,39 @@ function plotRegion(plot: number): Region {
   return regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
 }
 
-/** Where the player owns land a building of a region can go on: in the region, or for the harbour by the sea. Null when nowhere. */
+/** True when a building of `kind` can stand somewhere on this plot, whatever it costs. */
+function fits(state: GameState, kind: BuildingKind, plot: number): boolean {
+  const { x, y, w, h } = plotRect(plot);
+  for (let ty = y; ty < y + h; ty++) for (let tx = x; tx < x + w; tx++) if (placementError(state, kind, tx, ty, true) === null) return true;
+  return false;
+}
+
+/** Where the player owns land a building of a region can stand on: in the region, or for the harbour by the sea. Null when nowhere. */
 function groundOf(state: GameState, kind: BuildingKind): { x: number; y: number } | null {
-  const plot = harbourOpen(state, kind) ? harbourPlots(state)[0] : undefined;
+  const plot = harbourOpen(state, kind) ? harbourPlots(state).find((p) => fits(state, kind, p)) : undefined;
   if (plot !== undefined) {
     const r = plotRect(plot);
     return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
   }
-  return ownedIn(state, BUILDINGS[kind].region!);
+  return ownedIn(state, kind);
 }
 
-/** The middle of the owned plot of `region` nearest the town hall, or null when the player owns none there. */
-function ownedIn(state: GameState, region: RingRegion): { x: number; y: number } | null {
+/**
+ * The middle of the owned plot nearest the town hall where a building of a region can stand, or null when there is none: a
+ * caravan stop has to be by a road, and the plot at the corner of its region may have none.
+ */
+function ownedIn(state: GameState, kind: BuildingKind): { x: number; y: number } | null {
   const h = hall(state);
   const hx = h ? h.x + 1.5 : MAP_W / 2;
   const hy = h ? h.y + 1.5 : MAP_H / 2;
   let best: { x: number; y: number } | null = null;
   let bestD = Infinity;
   for (let plot = 0; plot < PLOT_COUNT; plot++) {
-    if (!state.owned[plot] || plotRegion(plot) !== region) continue;
+    if (!state.owned[plot] || plotRegion(plot) !== BUILDINGS[kind].region) continue;
     const r = plotRect(plot);
     const c = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
     const d = Math.hypot(c.x - hx, c.y - hy);
-    if (d < bestD) {
+    if (d < bestD && fits(state, kind, plot)) {
       bestD = d;
       best = c;
     }
