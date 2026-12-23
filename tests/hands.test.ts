@@ -326,6 +326,8 @@ describe('over a long while', () => {
 
   it('stops at the walls of the store, with everything else waiting', () => {
     const state = farm(true);
+    // No goal pays in between.
+    state.quest = QUESTS.length;
     state.food = state.storage - 300;
     const coins = state.coins;
     pass(state, 3600);

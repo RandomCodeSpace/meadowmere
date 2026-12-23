@@ -23,6 +23,7 @@ export const CHANGELOG: ChangeEntry[] = [
       'The hand saves the coins for land when that is your goal, puts your first market where the homes can reach it, and keeps your village in view.',
       'Tap a pale crate to see why nothing can come yet, and Wood or Stone at the top to see what makes it.',
       'Bubbles and signs never lie on the words of your goal.',
+      'A new age, a finished Great Work and restored old places now pay their reward at once. Whatever your village missed comes when you open it.',
     ],
   },
   {
