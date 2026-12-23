@@ -11,7 +11,7 @@ import { iconName } from '../src/icons';
 import { toPutUp } from '../src/sim/categories';
 import { stepFestivals } from '../src/sim/festivals';
 import { newJob } from '../src/sim/goods';
-import { gladness } from '../src/sim/requests';
+import { gladness, requestsOf } from '../src/sim/requests';
 import { startResearch } from '../src/sim/research';
 import { deserialize, serialize } from '../src/sim/save';
 import { recompute, stepEconomy } from '../src/sim/sim';
@@ -22,7 +22,7 @@ import {
 } from '../src/sim/state';
 import { WEATHER_SPELL_SECONDS } from '../src/sim/defs';
 import { weatherAt } from '../src/sim/weather';
-import { put } from './helpers';
+import { ask, put } from './helpers';
 
 const KINDS = Object.keys(SHIPS) as ShipKind[];
 const reload = (state: GameState): GameState | null => deserialize(JSON.parse(JSON.stringify(serialize(state, 0))), true);
@@ -279,6 +279,14 @@ describe('helping a ship', () => {
     expect(state.wood).toBe(wood - s.need);
     const idle = village(4);
     for (let i = 0; i < 300; i++) expect(makeShip(idle)!.kind).not.toBe('crate');
+  });
+
+  it('writes large numbers with a comma, as wishes do', () => {
+    const state = village(5);
+    ship(state, 'gardener').need = 1200;
+    expect(shipsOf(state)[0]!.text).toContain('1,200');
+    ask(state, 'food', 1300);
+    expect(requestsOf(state)[0]!.text).toContain('1,300');
   });
 
   it('needs the goods, and room for what comes', () => {

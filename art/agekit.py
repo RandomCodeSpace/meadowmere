@@ -213,6 +213,57 @@ def solar(x, y, z, w=.5, d=.34, tilt=24):
     cyl(.03, .14, (x, y+.08, z+.06), IRON, 6)
 
 
+# What stands at the water turns towards it, so its back and its left side are seen as often as its front. These pieces
+# are for those two: `face` is "n" for the wall at +Y, "w" for the one at -X ("e" for +X), (x, y, z) a point on that wall.
+
+def on_wall(x, y, z, face):
+    """Gives (along, up, out) on a back wall as a point; `along` runs to the right for who looks at that wall."""
+    return {"n": lambda u, v, d=0.: (x-u, y+d, z+v), "w": lambda u, v, d=0.: (x-d, y-u, z+v), "e": lambda u, v, d=0.: (x+d, y+u, z+v)}[face]
+
+
+def back_quad(at, u, v, w, h, d, color):
+    c.mesh([at(u-w/2, v-h/2, d), at(u+w/2, v-h/2, d), at(u+w/2, v+h/2, d), at(u-w/2, v+h/2, d)], [(0, 1, 2, 3)], color)
+
+
+def back_window(x, y, z, w, h, face="n", frame=b.pale, lit="#FFC35B", bars=1):
+    """A window of a few flat faces, with a sill that stands out."""
+    at = on_wall(x, y, z, face)
+    back_quad(at, 0, 0, w+.11, h+.11, .012, frame)
+    back_quad(at, 0, 0, w, h, .024, lit)
+    for i in range(bars):
+        back_quad(at, w*((i+1)/(bars+1)-.5), 0, .05, h, .036, frame)
+    box((w+.2, .1, .06) if face == "n" else (.1, w+.2, .06), at(0, -h/2-.07, .05), frame)
+
+
+def back_round(x, y, z, r, face="n", frame=b.pale, lit="#4B3426"):
+    """A round window or hatch."""
+    at = on_wall(x, y, z, face)
+    for q, d, col in ((r+.05, .012, frame), (r, .026, lit)):
+        c.mesh([at(q*math.cos(i*tau/8), q*math.sin(i*tau/8), d) for i in range(8)], [tuple(range(8))], col)
+
+
+def back_stones(x, y, z, w, h, face, colors, size=(.27, .15), every=3):
+    """Some stones or bricks that stand out of a plain back wall w wide and h high round (x, y, z)."""
+    at = on_wall(x, y, z, face)
+    rows, cols = max(1, round(h/size[1])), max(1, round(w/size[0]))
+    for i in range(rows):
+        for j in range(cols):
+            if (i*5+j*3) % every == 0:
+                u = w*((j+.5)/cols-.5)+(size[0]*.22 if i % 2 else -size[0]*.12)
+                back_quad(at, max(-w/2+size[0]/2, min(w/2-size[0]/2, u)), h*((i+.5)/rows-.5), size[0]*.94, size[1]*.9, .008, colors[(i+j) % len(colors)])
+
+
+def oars(x, y, z, s, face="n", col="#E8BE82", blade="#E2504A"):
+    """Two crossed oars: here are boats."""
+    at = on_wall(x, y, z, face)
+    for k in (-1, 1):
+        beam(at(-.42*s*k, -.3*s, .04+.02*k), at(.42*s*k, .3*s, .04+.02*k), .06, col)
+        q = lambda t, n_, d: at(k*(.42*s+t*.34*s)-k*n_*.09*s*.58, .3*s+t*.25*s+n_*.09*s*.81, .055+.02*k+d)
+        f = [q(0, -.6, 0), q(1, -1, 0), q(1, 1, 0), q(0, .6, 0)]
+        c.mesh(f if k > 0 else f[::-1], [(0, 1, 2, 3)], blade)
+        c.mesh([(px, py, pz) for px, py, pz in (f if k > 0 else f[::-1])], [(3, 2, 1, 0)], blade)
+
+
 def small_tree(x, y, z, s=1):
     cyl(.035*s, .3*s, (x, y, z+.15*s), b.wood, 6)
     for dx, dy, dz, r, col in ((0, 0, .42, .2, "leaf"), (-.11, -.05, .33, .14, "leaf_dark"), (.11, -.06, .35, .14, "leaf_light")):
@@ -413,8 +464,9 @@ LINE = .048
 
 
 def lighten(name):
-    """Homes stand in the village by the dozen: small blossoms get eight faces, and faces hidden inside a box go."""
-    if not re.match(r"cottage_a[5-7]", name):
+    """Homes stand in the village by the dozen, and what turns to the water is worked out on all four sides: small balls
+    get eight faces, and faces hidden inside a box go."""
+    if not re.match(r"cottage_a[5-7]|(fishing_dock|boathouse|water_mill|duck_house)_a", name):
         return
     b.bpy.context.view_layer.update()
     for o in b.parts():

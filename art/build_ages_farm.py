@@ -943,21 +943,31 @@ def cow_pen(age):
     fence(age, 1.4, (-.9, -.3), .38)
     fill = {1: "#7FC4E6", 7: GLOW}.get(age, "water")
     if age == 1:
-        # A tall windbreak of straw, a clay bowl, a heap of hay, a jar of milk.
-        for i in range(9):
-            x = -1.16+.29*i
-            cyl(.045, .98, (x, 1.12, .49), b.wood, 6)
-        for k in range(3):
-            box((2.5, .16, .34), (0, 1.06-.03*k, .26+.29*k), STRAW[(k+1) % 4], (-7, 0, 0))
-        for x in (-1.1, .1):
-            beam((x, .4, .02), (x, 1.1, .95), .06, b.light)
-        for k, (r, z) in enumerate(((.46, .14), (.34, .36), (.18, .54))):
-            cone(r, r*.7, .26, (.86, .62, z), HAY[k+1], 9)
-        cone(.2, .28, .2, (-.62, .5, .1), "#B8693F", 12)
-        cyl(.24, .03, (-.62, .5, .19), fill, 12)
-        cone(.13, .2, .3, (-.02, .52, .16), "#D98A4A", 12)
-        cone(.2, .1, .14, (-.02, .52, .38), "#D98A4A", 12)
-        cyl(.13, .05, (-.02, .52, .47), WHITE, 12)
+        # A long low roof of ragged straw on poles, open to the yard; a heap of hay, a clay bowl, and a great jar of milk.
+        for x in (-1.12, -.4, .32, 1.04):
+            cyl(.05, .62, (x, .5, .31), b.wood, 5)
+        box((2.2, .05, .46), (-.04, 1.24, .3), WATTLE_D)
+        for s, n in ((-1, 9), (1, 1)):  # nobody sees the slope at the back
+            for k in range(3):
+                # Each layer hangs over the one below and ends in teeth.
+                y0, z0, y1, z1 = .56*(1-k*.3), .56+.17*k, .56*(1-k*.3-.42), .56+.17*k+.26
+                xs = [-.04+2.62*(i/n-.5) for i in range(n+1)]
+                p = lambda x, y, z: (x, .87+s*y, z)
+                v = [p(x, y0+.02*(k == 0), z0) for x in xs]+[p(x, max(y1, 0), z1) for x in xs]+[p((a+e)/2, y0+.07, z0-.11) for a, e in zip(xs, xs[1:])]
+                f = [(i, i+1, n+2+i, n+1+i) for i in range(n)]+[(i+1, i, 2*n+2+i) for i in range(n) if s < 0]
+                c.mesh(v, f if s < 0 else [q[::-1] for q in f], STRAW[(k+1) % 4])
+        for x in (-1.33, 1.25):  # the gables
+            q = [(x, .87-.5, .56), (x, .87+.5, .56), (x, .87, 1.14)]
+            c.mesh(q, [(0, 1, 2) if x > 0 else (2, 1, 0)], STRAW[0])
+        beam((-1.4, .87, 1.17), (1.32, .87, 1.17), .11, STRAW[0])
+        for k, (r, z) in enumerate(((.36, .13), (.26, .33), (.13, .5))):
+            cone(r, r*.7, .24, (-.94, .3, z), HAY[k+1], 9)
+        cone(.2, .28, .18, (.02, .2, .1), "#B8693F", 10)
+        cyl(.24, .03, (.02, .2, .18), fill, 10)
+        # The jar is the sign.
+        spun(((.17, .02), (.3, .2), (.32, .4), (.2, .6), (.17, .68), (.23, .76)), .92, .16, "#D98A4A", 10)
+        cyl(.19, .04, (.92, .16, .76), WHITE, 10)
+        spun(((.322, .31), (.336, .4)), .92, .16, "#F4DDB4", 10, False)
     elif age == 2:
         box((2.3, 1.06, .1), (-.12, .84, .05), b.slate)
         before = set(b.parts())

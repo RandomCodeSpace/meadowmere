@@ -282,6 +282,7 @@ class Game {
     say: (on) => this.hud.ageLine(on ? AGE_LINES[this.state.era] ?? null : null),
     over: () => {
       this.renderer.endScene();
+      this.prefetchAges();
       // The hall's strip stepped aside for it.
       if (this.selected && isKind(this.selected.kind, 'townhall')) this.hud.select(this.selected);
     },
@@ -655,6 +656,7 @@ class Game {
   prefetchAges(): void {
     const models = this.renderer.models;
     for (const age of neededAges(this.state)) void models.ensureAge(age);
+    if (this.renderer.eraAnimating || this.pendingEra !== null || this.moment.active) return;
     const next = nextAgeFor(this.state.era);
     if (next) void models.ensureAge(next, undefined, true);
   }
@@ -1675,6 +1677,10 @@ class Game {
     if (!b || BUILDINGS[b.kind].upgradeTo !== to) return;
     const price = upgradeBuilding(this.state, b.id);
     if (price === null) return;
+    if (isKind(b.kind, 'townhall')) {
+      const next = nextAgeFor(this.state.era);
+      if (next) this.renderer.prepareAge(next);
+    }
     const def = BUILDINGS[to];
     const c = centreOf(b);
     this.audio.play('place', { pitch: 1.2 });
@@ -2375,9 +2381,9 @@ class Game {
           break;
         }
         case 'era': {
-          this.prefetchAges();
           const from = this.renderer.currentEra >= 0 ? this.renderer.currentEra : Math.max(0, event.era - 1);
           this.beginEraTransition(from, event.era);
+          this.prefetchAges();
           break;
         }
         case 'merchant':
@@ -2521,6 +2527,7 @@ class Game {
   private finishEra(era: number): void {
     this.pendingEra = null;
     this.moment.named();
+    if (!this.moment.active) this.prefetchAges();
     const def = ERAS[era];
     if (!def) return;
     const hall = townHall(this.state);

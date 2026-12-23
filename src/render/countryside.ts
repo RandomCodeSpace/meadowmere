@@ -415,7 +415,7 @@ export class Countryside {
     this.rotors = this.drop(this.rotors, false);
     this.airships = this.drop(this.airships, false);
     (this.shades?.material as THREE.Material | undefined)?.dispose();
-    this.shades = this.drop(this.shades);
+    this.shades = this.drop(this.shades, false);
     this.gardens = this.drop(this.gardens, false);
     this.rings = this.drop(this.rings, false);
     if (!plan || !land) return;
@@ -695,7 +695,7 @@ function cut(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
   const out = new THREE.BufferGeometry();
   for (const name of ['position', 'normal', 'color']) {
     const a = geometry.getAttribute(name) as THREE.BufferAttribute;
-    out.setAttribute(name, new THREE.BufferAttribute((a.array as Float32Array).slice(0, count * 3), 3));
+    out.setAttribute(name, new THREE.BufferAttribute(a.array.slice(0, count * 3), a.itemSize, a.normalized));
   }
   return out;
 }

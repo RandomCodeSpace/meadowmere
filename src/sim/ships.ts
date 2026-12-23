@@ -345,8 +345,8 @@ export function shipPicture(state: GameState, ship: Ship): string {
 function shipText(state: GameState, ship: Ship): string {
   const target = state.byId.get(ship.target);
   const goodsName = (what: Stored | null): string => (what ? resourceInfo(what, state.era).name.toLowerCase() : '');
-  return SHIPS[ship.kind].text.replace('{n}', String(ship.need)).replace('{what}', goodsName(ship.what)).replace('{part}', String(ship.part))
-    .replace('{gives}', `${ship.count} ${goodsName(ship.gives)}`).replace('{place}', target ? BUILDINGS[target.kind].name : LANDMARKS[state.restoring?.kind ?? 'old_lighthouse'].name);
+  return SHIPS[ship.kind].text.replace('{n}', ship.need.toLocaleString('en-US')).replace('{what}', goodsName(ship.what)).replace('{part}', String(ship.part))
+    .replace('{gives}', `${ship.count.toLocaleString('en-US')} ${goodsName(ship.gives)}`).replace('{place}', target ? BUILDINGS[target.kind].name : LANDMARKS[state.restoring?.kind ?? 'old_lighthouse'].name);
 }
 
 const GAINS: Record<'glad' | 'research' | 'work', { emoji: string; text: string }> = {

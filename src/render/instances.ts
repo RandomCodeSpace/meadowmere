@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import type { ModelPart } from './models';
 import { motionOf, rideAt, type Motion } from './motion';
 import { MAP_H, MAP_W } from '../sim/defs';
+import { drawStretch, wear, type Stretch } from './shared';
 import { uploadFirst } from './upload';
 
 /** Tiles along each side of a chunk: the size of a plot of land. */
@@ -43,6 +44,10 @@ const tmpHigh = new THREE.Vector3();
 /** One of the meshes that draw a pool's instances, all sharing its instance data. */
 interface MeshSpec {
   geometry: THREE.BufferGeometry;
+  /** Draws only this many of its first vertices. */
+  first?: number;
+  /** Draws a dynamic stretch of `geometry` (e.g. still prefix of a lightened building). */
+  stretch?: Stretch;
   material: THREE.Material;
   /** Drawn for the shadow map only (on SHADOW_LAYER), or on screen only. */
   shadow: boolean;
@@ -84,6 +89,9 @@ class InstancePool {
     let first: THREE.InstancedMesh | null = null;
     this.meshes = this.specs.map((spec) => {
       const mesh = new THREE.InstancedMesh(spec.geometry, spec.material, first ? 0 : capacity);
+      if (spec.stretch) drawStretch(mesh, spec.stretch);
+      else if (spec.first !== undefined) drawStretch(mesh, { geometry: spec.geometry, start: 0, count: spec.first });
+      else wear(mesh, spec.geometry);
       if (first) {
         // The same buffers, so the instances are uploaded once however many meshes draw them.
         mesh.instanceMatrix = first.instanceMatrix;
@@ -244,9 +252,13 @@ class InstancePool {
 export interface ModelPoolOptions {
   /** Separate the moving pieces only for chunk draws. */
   chunk?: THREE.BufferGeometry;
+  /** Dynamic stretch of `near` for chunk draws of animated buildings (avoids a second geometry). */
+  chunkStretch?: Stretch;
   chunksOnly?: boolean;
   /** What the screen draws up close. */
   near: THREE.BufferGeometry;
+  /** Optional stretch of `near` for screen draws so screen and shadow share one BufferGeometry. */
+  nearStretch?: Stretch;
   /** What the screen draws zoomed far out (may be `near`). */
   far: THREE.BufferGeometry;
   /** What the shadow map draws, or null when the model casts no shadow. */
@@ -261,6 +273,8 @@ export interface ModelPoolOptions {
    * Zero (default) always draws per chunk in `Detail.Chunks`.
    */
   minChunkTris?: number;
+  /** Minimum instance count before splitting into per-chunk draws (default 1). */
+  minChunkInstances?: number;
 }
 
 /** How a model is drawn: one draw per chunk on screen, one for the whole map, or one for the whole map with the far model. */
@@ -290,9 +304,10 @@ export function movePart(
 
 /** Every instance of one model on the map: per-chunk draws, whole-map draws and the shadow-map draw. */
 export class ModelPool {
-  /** Meshes: the whole map up close, then far (when there is a far model), then the shadow. */
+  /** Meshes: the whole map up close, optional still whole-map mesh, optional far mesh, then the shadow. */
   private whole: InstancePool;
   private wholeBox = new THREE.Box3();
+  private stillMesh: number;
   private farMesh: number;
   private chunks: (InstancePool | null)[] = new Array(CHUNKS_X * CHUNKS_Y).fill(null);
   private boxes: THREE.Box3[] = [];
@@ -304,6 +319,7 @@ export class ModelPool {
   private high: number;
   private readonly triCount: number;
   private readonly minChunkTris: number;
+  private readonly minChunkInstances: number;
   /** True when per-chunk meshes are populated and used in `Detail.Chunks`. */
   private chunked: boolean;
   readonly castsShadow: boolean;
@@ -329,8 +345,12 @@ export class ModelPool {
     }
   }
 
-  /** Fast per-frame update for continuously animated `chunksOnly` parts: skips whole-map GPU upload and box recompute. */
+  /** Fast per-frame update for continuously animated `chunksOnly` parts: skips whole-map GPU upload and box recompute when chunked. */
   private updatePart(id: number, matrix: THREE.Matrix4, c: number): void {
+    if (this.options.chunksOnly && !this.chunked && this.chunkOf.get(id) === c) {
+      this.whole.setExistingMatrix(id, matrix, true);
+      return;
+    }
     const chunk = this.chunks[c];
     if (this.options.chunksOnly && chunk && this.chunkOf.get(id) === c) {
       // Keep whole's JS matrix current without flagging an invisible buffer for GPU upload.
@@ -348,17 +368,32 @@ export class ModelPool {
       ? parent
       : { chunks: parent, whole: parent, alwaysWhole: parent, far: parent, shadow: parent };
     const { near, far, shadow, material } = options;
+    const hasStill = !!(options.chunkStretch || options.chunk);
     this.castsShadow = !!shadow;
-    this.triCount = (shadow ?? near).getAttribute('position').count / 3;
+    const countGeo = shadow ?? near;
+    this.triCount = (countGeo.index ? countGeo.index.count : countGeo.getAttribute('position').count) / 3;
     this.minChunkTris = options.minChunkTris ?? 0;
-    this.chunked = this.minChunkTris <= 0 || !!options.chunksOnly || !!options.chunk;
+    this.minChunkInstances = options.minChunkInstances ?? 1;
+    this.chunked = this.minChunkTris <= 0;
     const specs: MeshSpec[] = [{
       geometry: near,
+      stretch: options.nearStretch,
       material,
       shadow: false,
       box: this.wholeBox,
-      parent: this.chunked ? this.parents.whole : this.parents.alwaysWhole,
+      parent: this.chunked
+        ? this.parents.whole
+        : options.chunksOnly
+          ? this.parents.chunks
+          : hasStill
+            ? this.parents.whole
+            : this.parents.alwaysWhole,
     }];
+    this.stillMesh = 0;
+    if (hasStill && !this.chunked) {
+      this.stillMesh = specs.length;
+      specs.push(this.stillSpec(this.wholeBox, this.parents.chunks));
+    }
     this.farMesh = 0;
     if (far !== near) {
       this.farMesh = specs.length;
@@ -408,10 +443,30 @@ export class ModelPool {
 
   private showDetail(): void {
     const chunks = this.detail === Detail.Chunks && this.chunked;
+    const stillWhole = this.detail === Detail.Chunks && !this.chunked && this.stillMesh !== 0;
     const far = this.detail === Detail.Far && this.farMesh !== 0;
-    this.whole.setShown(0, !chunks && !far && !this.options.chunksOnly);
+    const showWhole = this.options.chunksOnly
+      ? this.detail === Detail.Chunks && !this.chunked
+      : !chunks && !stillWhole && !far;
+    this.whole.setShown(0, showWhole);
+    if (this.stillMesh) this.whole.setShown(this.stillMesh, stillWhole);
     if (this.farMesh) this.whole.setShown(this.farMesh, far);
     for (const chunk of this.chunks) chunk?.setShown(0, chunks);
+  }
+
+  private stillSpec(box: THREE.Box3, parent?: THREE.Object3D): MeshSpec {
+    const { near, nearStretch, chunk: still, chunkStretch, material } = this.options;
+    if (chunkStretch) {
+      return { geometry: chunkStretch.geometry, stretch: chunkStretch, material, shadow: false, box, parent };
+    }
+    if (nearStretch && !still) {
+      return { geometry: nearStretch.geometry, stretch: nearStretch, material, shadow: false, box, parent };
+    }
+    // Without its moving part a model is the first stretch of the whole one: no second geometry for it.
+    const stretch = still && !still.index && !near.index && still.getAttribute('position') === near.getAttribute('position');
+    return stretch
+      ? { geometry: near, first: still.drawRange.count, material, shadow: false, box, parent }
+      : { geometry: still ?? near, material, shadow: false, box, parent };
   }
 
   private chunk(c: number): InstancePool {
@@ -419,7 +474,7 @@ export class ModelPool {
     if (!pool) {
       const box = new THREE.Box3();
       this.boxes[c] = box;
-      pool = new InstancePool(this.parents.chunks, [{ geometry: this.options.chunk ?? this.options.near, material: this.options.material, shadow: false, box }], !!this.options.colors);
+      pool = new InstancePool(this.parents.chunks, [this.stillSpec(box)], !!this.options.colors);
       pool.setShown(0, this.detail === Detail.Chunks && this.chunked);
       this.chunks[c] = pool;
     }
@@ -461,7 +516,7 @@ export class ModelPool {
     }
     this.whole.add(id, matrix, color);
     this.expandBox(this.wholeBox, matrix);
-    if (!this.chunked && this.whole.count * this.triCount >= this.minChunkTris) {
+    if (!this.chunked && this.whole.count >= this.minChunkInstances && this.whole.count * this.triCount >= this.minChunkTris) {
       this.materializeChunks();
     } else if (this.chunked) {
       const pool = this.chunk(c);

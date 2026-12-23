@@ -466,7 +466,7 @@ export interface RequestView {
 export function requestText(state: GameState, r: Request): string {
   const target = state.byId.get(r.target);
   const what = r.what ? resourceInfo(r.what, state.era).name.toLowerCase() : target ? BUILDINGS[target.kind].name.toLowerCase() : '';
-  return REQUESTS[r.kind].text.replace('{n}', String(r.need)).replace('{what}', what).replace('{skill}', r.tech ? TECHS[r.tech].name.toLowerCase() : '');
+  return REQUESTS[r.kind].text.replace('{n}', r.need.toLocaleString('en-US')).replace('{what}', what).replace('{skill}', r.tech ? TECHS[r.tech].name.toLowerCase() : '');
 }
 
 /** The picture of a wish: the goods it asks for, the season for crops of the season, or what is to be done. */

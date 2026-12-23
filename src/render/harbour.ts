@@ -181,6 +181,7 @@ export function nearestLane(land: BorderLand): (z: number) => number {
 
 export class Ships {
   private mesh: THREE.InstancedMesh | null = null;
+  private material: THREE.MeshLambertMaterial;
   private age = 0;
   private drawnKey = '';
   private modelsVersion = -1;
@@ -200,7 +201,20 @@ export class Ships {
   visible = 0;
 
   /** `patch` gives a material the valley's light and weather (see WildLand.patch). */
-  constructor(private scene: THREE.Scene, private models: ModelLibrary, private patch: (shader: THREE.WebGLProgramParametersWithUniforms) => void) {}
+  constructor(private scene: THREE.Scene, private models: ModelLibrary, private patch: (shader: THREE.WebGLProgramParametersWithUniforms) => void) {
+    // Reuse one material across every age so raising the hall never recompiles the ship shader.
+    this.material = new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.material.onBeforeCompile = (shader) => {
+      this.patch(shader);
+      Object.assign(shader.uniforms, this.uniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aMoves;\nuniform vec3 uPivot;\nuniform float uSwing;\nuniform float uAbout;')
+        .replace('#include <begin_vertex>', SHIP_VERTEX)
+        // Its windows are lit all at once, not by where it is: it sails.
+        .replace('#include <project_vertex>', 'if (vLit.x > 0.5 || color.r > 1.5) vLit.x = step(0.3, uLightsOn);\n#include <project_vertex>');
+    };
+    this.material.customProgramCacheKey = () => 'ship';
+  }
 
   /** Lays the lanes along a village's coast. Called when a village loads. */
   chart(land: BorderLand): void {
@@ -268,12 +282,6 @@ export class Ships {
   /** The mesh for one resolved ship model, its moving part marked. Only one age is ever kept. */
   private load(key: string): void {
     this.drawnKey = key;
-    if (this.mesh) {
-      this.scene.remove(this.mesh);
-      this.mesh.geometry.dispose();
-      (this.mesh.material as THREE.Material).dispose();
-      this.mesh.dispose();
-    }
     const full = this.models.get(key);
     const still = this.models.still.get(key)?.drawRange.count;
     const geometry = new THREE.BufferGeometry();
@@ -290,18 +298,17 @@ export class Ships {
     } else {
       this.spins = false;
     }
-    const material = new THREE.MeshLambertMaterial({ vertexColors: true });
-    material.onBeforeCompile = (shader) => {
-      this.patch(shader);
-      Object.assign(shader.uniforms, this.uniforms);
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float aMoves;\nuniform vec3 uPivot;\nuniform float uSwing;\nuniform float uAbout;')
-        .replace('#include <begin_vertex>', SHIP_VERTEX)
-        // Its windows are lit all at once, not by where it is: it sails.
-        .replace('#include <project_vertex>', 'if (vLit.x > 0.5 || color.r > 1.5) vLit.x = step(0.3, uLightsOn);\n#include <project_vertex>');
-    };
-    material.customProgramCacheKey = () => 'ship';
-    const mesh = this.mesh = new THREE.InstancedMesh(geometry, material, CROSSING + ANCHORED);
+    if (this.mesh) {
+      const old = this.mesh.geometry;
+      this.mesh.geometry = geometry;
+      // Detach shared model attributes before disposing so only `aMoves` is freed.
+      old.deleteAttribute('position');
+      old.deleteAttribute('normal');
+      old.deleteAttribute('color');
+      old.dispose();
+      return;
+    }
+    const mesh = this.mesh = new THREE.InstancedMesh(geometry, this.material, CROSSING + ANCHORED);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;
