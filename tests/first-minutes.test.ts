@@ -38,8 +38,9 @@ describe('a player who only follows the guide', () => {
         expect(state.stats.harvested).toBeGreaterThan(0);
         if (w.what === 'food' && state.stats.filled === 0) asked.push(w.need);
       }
-      // Coins never pile up: there is a goal that wants them, and only the town hall wants many.
-      if (state.time < 15 * 60) expect(state.coins, `coins at ${Math.round(state.time)} s`).toBeLessThan(isEraGoal(state) ? BUILDINGS[ERAS[1]!.hall].improve!.coins : 750);
+      // Coins never pile up: there is a goal that wants them, and only the town hall, with what it asks for first, wants many.
+      const forHall = isEraGoal(state) || currentQuest(state)?.quest.group !== undefined;
+      if (state.time < 15 * 60) expect(state.coins, `coins at ${Math.round(state.time)} s`).toBeLessThan(forHall ? BUILDINGS[ERAS[1]!.hall].improve!.coins : 750);
     }
     expect(state.population).toBeGreaterThanOrEqual(12);
     expect(least).toBeGreaterThan(30);

@@ -444,6 +444,9 @@ interface Words { left: number; top: number; right: number; bottom: number }
 const POINTS_ON: readonly (readonly [number, number])[] = [[0.5, 0.5], [0.7, 0.7], [0.85, 0.5], [0.5, 0.85], [0.3, 0.6], [0.6, 0.3], [0.2, 0.2]];
 /** Ground nearer to the top of the screen than this (pixels) has no sign. */
 const SIGN_TOP = 88;
+/** How far the largest sign, a wish's bubble, reaches to a side and up from the ground it belongs to (pixels). */
+const SIGN_HALF = 24;
+const SIGN_UP = 64;
 /** The bubble of a wish is this much larger than the other signs. */
 const WISH_SIZE = 2;
 /** Markers float over everything: higher than any model. */
@@ -3105,6 +3108,9 @@ export class GameRenderer {
     // What stands so high up the screen that its sign would lie under the numbers does not count.
     sees: (x: number, y: number): boolean => {
       const p = this.groundToScreen(x, y, 0, this.sightPt);
+      const { goal } = this.words;
+      // Nor what would have its sign on the goal's words, which can stand in two lines under the flag.
+      if (goal && p.x < goal.right + SIGN_HALF && p.y - SIGN_UP < goal.bottom) return false;
       return p.x > 12 && p.x < this.width - 12 && p.y > SIGN_TOP && p.y < this.height - this.coverBottom;
     },
   };
@@ -3159,15 +3165,15 @@ export class GameRenderer {
   }
 
   /** Where words stand over the village (pixels), a label's and the hand's: a sign under them would show through. */
-  readonly words: { label: Words | null; hand: Words | null } = { label: null, hand: null };
+  readonly words: { label: Words | null; hand: Words | null; goal: Words | null } = { label: null, hand: null, goal: null };
 
   /** True for a sign `half` its width across whose middle, `up` pixels above this point, lies under words. */
   private underWords(x: number, y: number, z: number, up: number, half: number): boolean {
-    const { label, hand } = this.words;
-    if (!label && !hand) return false;
+    const { label, hand, goal } = this.words;
+    if (!label && !hand && !goal) return false;
     const p = this.groundToScreen(x, z, y, this.labelPt);
     const under = (r: Words | null): boolean => !!r && p.x > r.left - half && p.x < r.right + half && p.y - up > r.top - half && p.y - up < r.bottom + half;
-    return under(label) || under(hand);
+    return under(label) || under(hand) || under(goal);
   }
 
   private labelPt = { x: 0, y: 0 };

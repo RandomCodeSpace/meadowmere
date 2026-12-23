@@ -477,6 +477,7 @@
 .strip .say { display: flex; align-items: center; gap: calc(6 * var(--u)); max-width: calc(240 * var(--u)); margin: 0; font-size: calc(14 * var(--u)); line-height: 1.25; }
 .strip .say .art { flex: none; width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
 .strip .say.bad { max-width: calc(172 * var(--u)); color: var(--coral); }
+#panel[data-view="hall"] .about { max-width: calc(280 * var(--u)); }
 #panel .about { flex: 1; max-width: calc(330 * var(--u)); min-width: calc(180 * var(--u)); margin: 0; color: var(--ink-soft); font-size: calc(13.5 * var(--u)); font-weight: 600; line-height: 1.3; }
 .strip .keep { display: flex; gap: calc(3 * var(--u)); margin: 0; }
 
@@ -541,7 +542,7 @@
 .strip .btn.quiet > .art { width: calc(38 * var(--u)); height: calc(38 * var(--u)); }
 .strip .btn[aria-pressed="true"] { background: #cfe6a2; box-shadow: inset 0 0 0 2px var(--leaf); }
 .strip .btn[aria-pressed="false"] { opacity: 0.75; }
-.strip .btn[disabled] { filter: none; opacity: 1; background: #dce4b2; box-shadow: none; color: #4d5226; }
+.strip .btn:is([disabled], [aria-disabled]) { filter: none; opacity: 1; background: #dce4b2; box-shadow: none; color: #4d5226; }
 
 #ui.narrow #panel .who { display: none; }
 #ui.narrow .strip .btn.go > .pic { display: none; }

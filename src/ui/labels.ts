@@ -160,7 +160,7 @@ function standing(state: GameState, b: Building): Label | null {
       kind: 'nature', icon: iconName(n.emoji), title: n.name,
       facts: [
         ...(n.beauty > 0 ? [fact('spring', `+${n.beauty}`, `Comfort +${n.beauty} for homes within ${n.beautyRadius} tiles`)] : []),
-        ...(wild && tree ? [fact('seedling', formatTime(TREE_REGROW_SECONDS), `Grows back in ${formatTime(TREE_REGROW_SECONDS)} on open ground`)] : []),
+        ...(wild && tree ? [fact('seedling', `back in ${formatTime(TREE_REGROW_SECONDS)}`, `Grows back in ${formatTime(TREE_REGROW_SECONDS)} on open ground`)] : []),
       ],
       action: clear(from ? [fact(from.icon, `+${count}`, `${count} ${from.name.toLowerCase()}`)] : n.refund > 0 ? [fact('coins', `+${n.refund}`, `${n.refund} coins back`)] : []),
     };

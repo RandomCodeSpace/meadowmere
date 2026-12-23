@@ -112,6 +112,17 @@ export function groundOffset(dx: number, dy: number, span: number, short: number
   return { x: across + down, z: down - across };
 }
 
+/**
+ * Where something the player is led to goes on the screen, in pixels from the middle of the free part, which reaches `w` and
+ * `h` to its sides: `room` inside its edges for the hand and its words, and so that the town hall, `dx` and `dy` pixels away
+ * from it, stays as near to the middle as it can. In the middle itself when the hall cannot be in sight with it.
+ */
+export function besideHall(dx: number, dy: number, w: number, h: number, room: { x: number; y: number }): { x: number; y: number } {
+  const [x, y] = [Math.max(0, w - room.x), Math.max(0, h - room.y)];
+  if (Math.abs(dx) > w + x || Math.abs(dy) > h + y) return { x: 0, y: 0 };
+  return { x: Math.min(x, Math.max(-x, -dx)) + 0, y: Math.min(y, Math.max(-y, -dy)) + 0 };
+}
+
 /** The span at which something `tall` tiles high fits into `pixels` of the screen's height, with a tile to spare above and below. */
 export const spanFor = (tall: number, pixels: number, short: number): number => ((tall * Math.sqrt(2 / 3) + 2) * short) / pixels;
 

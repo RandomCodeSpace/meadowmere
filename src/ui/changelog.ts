@@ -14,7 +14,7 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
-    id: '2026-12-23i',
+    id: '2026-12-23k',
     date: '23 December',
     items: [
       'The ships by the coast talk to you now. A bubble over a ship shows what it wants, and each kind has its own name. They bring presents, rare fish and more.',
@@ -22,6 +22,15 @@ export const CHANGELOG: ChangeEntry[] = [
       'A present is never lost: put it away, and it waits in Build, under Pretty.',
       'A new village starts with one wish at a time. Your first research brings wood for the barn.',
       'From the Green City on, people in a home you just improved may wish for a lamp, flowers, a tree or a seat beside it. They always give you a present.',
+    ],
+  },
+  {
+    id: '2026-12-23i',
+    date: '23 December',
+    items: [
+      'The hand saves the coins for land when that is your goal, puts your first market where the homes can reach it, and keeps your village in view.',
+      'Tap a pale crate to see why nothing can come yet, and Wood or Stone at the top to see what makes it.',
+      'Bubbles and signs never lie on the words of your goal.',
     ],
   },
   {
