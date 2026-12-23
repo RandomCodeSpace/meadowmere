@@ -15,16 +15,16 @@ import { improveAll, improveAllPlan, stopImproveAll } from './sim/improve';
 import { FINISHED } from './sim/landmarks';
 import { bringTo, isWork, siteOf, siteOfGoal, siteSpot, type SiteKind } from './sim/sites';
 import { STEP_WORDS } from './ui/landmark';
-import { greetCitizen, setStressWalkers } from './sim/citizens';
+import { greetCitizen, setStressWalkers, stressWalkerCount } from './sim/citizens';
 import {
-  BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, GREAT_WORKS, GREAT_WORK_STEPS, LANDMARKS, MAP_H, MAP_W, REGION_INFO, SHIPS, TECHS, TICK, isKind, FESTIVALS, type BuildingKind,
-  type CropKind, type Stored, type TechKind,
+  BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, GREAT_WORKS, GREAT_WORK_STEPS, LANDMARKS, MAP_H, MAP_W, REGION_INFO, SEASONS, SHIPS, TECHS, TICK, WEATHER, isKind, FESTIVALS,
+  type BuildingKind, type CropKind, type Stored, type TechKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { listWords } from './sim/seasons';
-import { fairMorningSeed } from './sim/weather';
+import { fairMorningSeed, seasonAt, skyTime, sunUp, weatherAt } from './sim/weather';
 import { regionEra, resourceInfo } from './sim/eras';
 import { neededAges, nextAgeFor } from './sim/looks';
 import { groundFor, isParticular, roomForWork, storeKeeper, type Place } from './sim/places';
@@ -36,12 +36,13 @@ import {
   isClearableNature, isDecorOrPath, villagerInfo,
 } from './sim/inspect';
 import { SAVE_KEY, openVillage, type Opening } from './keep';
+import { circle, judge, overall, PhoneCheck, report, type About, type PartName } from './phone-check';
 import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
 import { refundText } from './sim/resources';
 import { step } from './sim/sim';
 import { withA } from './sim/words';
 import {
-  buildingAt, improvementCost, lendHand, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, givesOf, harvestCrop, markCanal, newGame,
+  buildingAt, buildingIndex, improvementCost, lendHand, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, givesOf, harvestCrop, markCanal, newGame,
   defNow, placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, upgradeError, waitsForRoom,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
@@ -60,9 +61,10 @@ import { goalPlace, stepPlace } from './ui/goalplace';
 import { Editor } from './ui/editor';
 import { EditStrip } from './ui/editstrip';
 import { VillageMap } from './ui/map';
+import { CheckLine } from './ui/phonecheck';
 import { Newcomer } from './ui/newcomer';
 import { materialCost, shortMaterialToast } from './ui/resources';
-import { DEFAULT_SETTINGS, type Settings, type Sharpness } from './ui/settings';
+import { DEFAULT_SETTINGS, isStandalone, VERSION, type Settings, type Sharpness } from './ui/settings';
 import { stage, type StageRect } from './ui/stage';
 import { progressBox, stripBox } from './ui/strip';
 import { AgeMoment } from './moment';
@@ -245,7 +247,7 @@ class Game {
   private lastWorldSound = 0;
   private worldHeard = emptyMix();
   /** What the world sounds like from where the camera is. */
-  private heardNow = (): WorldMix => worldMix(this.state, this.renderer.view, this.renderer.happening, this.worldHeard);
+  private heardNow = (): WorldMix => worldMix(this.check?.village ?? this.state, this.renderer.view, this.renderer.happening, this.worldHeard);
   private hud: Hud;
   private guide: Guide;
   /** The camera gliding to show a building the player picked (see `reveal`). */
@@ -259,6 +261,12 @@ class Game {
   /** The village is being rearranged: time stands still, and fingers and the picture belong to the editor's draft. */
   private editor: Editor | null = null;
   private strip: EditStrip | null = null;
+  /** A phone check runs: time, picture and sounds belong to its copy of the village, and the camera flies by itself. */
+  private check: PhoneCheck | null = null;
+  private checkLine: CheckLine | null = null;
+  /** Where the camera was before it, and the point it goes round. */
+  private checkFrom = { x: 0, z: 0, span: ZOOM_USUAL };
+  private checkAt = { x: 0, y: 0 };
   /** The camera may go to the guide's next spot: not again until a tool is picked, nor once the player moved the map. */
   private leads = false;
   private fitted = { x: 0, z: 0, span: 0 };
@@ -369,6 +377,7 @@ class Game {
         this.hud.cloud?.sync('speed');
       },
       stress: (on) => setStressWalkers(this.state, on ? STRESS_WALKERS : 0),
+      phoneCheck: () => this.startCheck(),
       backup: () => encodeBackup(this.state, Date.now()),
       inspectBackup: (code) => decodeBackup(code),
       restore: (state) => this.restore(state),
@@ -468,7 +477,8 @@ class Game {
       // Right click or Escape: put Build or Plant away; with neither out,
       // close an open sheet, panel or bubble.
       cancel: () => {
-        if (this.editor) this.editor.release();
+        if (this.check) this.stopCheck();
+        else if (this.editor) this.editor.release();
         else if (this.map.isOpen) this.flyBack();
         else if (this.tool.type !== 'none') this.setTool({ type: 'none' });
         else if (this.hud.sheetKind) this.hud.closeSheet();
@@ -518,12 +528,14 @@ class Game {
     });
     // A step of a landmark or a Great Work is done: the camera glides there, and as it arrives the step springs up.
     const rises = (site: { x: number; z: number; tall?: number }): void => {
-      if (this.editor || this.stroke || this.map.isOpen || this.tool.type !== 'none' || renderer.eraAnimating || this.moment.active) return;
+      if (this.check || this.editor || this.stroke || this.map.isOpen || this.tool.type !== 'none' || renderer.eraAnimating || this.moment.active) return;
       this.closeBubble();
       this.glideTo(site.x, site.z, site.tall ? this.freeArea() : null, undefined, site.tall);
     };
     renderer.landmarks.onStep = renderer.works.onStep = rises;
-    renderer.onRaised = (finished) => this.audio.play(finished ? 'era' : 'quest');
+    renderer.onRaised = (finished) => {
+      if (!this.check) this.audio.play(finished ? 'era' : 'quest');
+    };
     // The graphics memory was taken away (common after a long time in the
     // background on iOS). Reloading from the save is the reliable way back.
     canvas.addEventListener('webglcontextrestored', () => location.reload());
@@ -723,6 +735,7 @@ class Game {
   private onVisibility(): void {
     if (document.hidden) {
       this.hiddenAt = Date.now();
+      this.stopCheck();
       this.save(true);
       return;
     }
@@ -1397,6 +1410,10 @@ class Game {
 
   /** Back to the village as it now is, and its time runs on. */
   private endEdit(): void {
+    if (this.check) {
+      this.stopCheck();
+      this.glide = null;
+    }
     if (!this.editor) return;
     this.editor = null;
     this.menuEls.splice(this.menuEls.indexOf(this.strip!.el), 1);
@@ -1408,6 +1425,94 @@ class Game {
     this.renderer.setSelection(null);
     this.renderer.setArranging(null);
     this.renderer.continueWith(this.state);
+  }
+
+  // ---- The phone check (src/phone-check.ts) ------------------------------------
+
+  /** Flies over the village by itself and measures how fast it is drawn. `pace`: shorter parts, for automated checks. */
+  startCheck(pace = 1): void {
+    const r = this.renderer;
+    if (this.check || this.editor || this.map.isOpen || r.eraAnimating || this.pendingEra !== null || this.moment.active) return;
+    this.hud.closeSheet();
+    this.setTool({ type: 'none' });
+    this.closeBubble();
+    this.select(null);
+    this.leads = this.guide.armed = false;
+    r.coverBottom = 0;
+    Object.assign(this.checkFrom, r.view);
+    const hall = townHall(this.state);
+    this.checkAt = hall ? centreOf(hall) : { x: MAP_W / 2, y: MAP_H / 2 };
+    this.check = new PhoneCheck(structuredClone(this.state), pace);
+    this.checkLine = new CheckLine(document.getElementById('ui')!, () => this.stopCheck());
+    this.checkLine.update(this.check.left);
+    r.continueWith(this.check.village);
+    this.checkView('normal');
+  }
+
+  /** Sets off to where a part of the check begins. */
+  private checkView(part: PartName): void {
+    // From high up: as far as this screen allows. Aimed further, the view would stop short in a few frames and then slide sideways.
+    const span = part === 'close' ? ZOOM_CLOSE : part === 'high' ? this.renderer.widest() : ZOOM_USUAL;
+    circle(this.checkAt.x, this.checkAt.y, span, 0, this.fitted);
+    const { x, z } = this.fitted;
+    if (part === 'map') {
+      this.flyUp();
+      Object.assign(this.before, { x, z, span });
+    } else if (this.map.isOpen) this.flyBack();
+    else this.fly(x, z, span);
+  }
+
+  /** Once a frame while it runs: notes the last one, and moves the camera on. */
+  private flyCheck(check: PhoneCheck, ms: number): void {
+    const r = this.renderer;
+    const begins = check.frame(ms, r.drawCalls, r.triangles);
+    if (begins === 'over') this.stopCheck(true);
+    else if (begins) this.checkView(begins);
+    else if (!this.glide && !this.map.isOpen && !r.world) {
+      circle(this.checkAt.x, this.checkAt.y, r.view.span, check.round, r.view);
+      r.applyView();
+    }
+  }
+
+  /** Back to the village as it was, and its time runs on. `done`: the check came to its end, and says how it went. */
+  private stopCheck(done = false): void {
+    const { check } = this;
+    if (!check) return;
+    this.check = null;
+    this.checkLine?.remove();
+    this.checkLine = null;
+    this.accumulator = 0;
+    this.renderer.continueWith(this.state);
+    Object.assign(this.before, this.checkFrom);
+    if (this.map.isOpen) this.flyBack();
+    else this.fly(this.before.x, this.before.z, this.before.span);
+    if (!done) {
+      this.hud.toast('Phone check stopped', 'info');
+      return;
+    }
+    const parts = check.log.numbers();
+    this.hud.showCheck(judge(parts), overall(parts), report(parts, this.aboutPhone()));
+  }
+
+  /** What the report says beside the numbers: nothing about who or where the player is. */
+  private aboutPhone(): About {
+    const { settings: s, state, renderer: r, canvas } = this;
+    const crowd = stressWalkerCount(state);
+    return {
+      version: VERSION,
+      screen: { width: stage.width, height: stage.height, ratio: window.devicePixelRatio },
+      drawn: { width: Math.round(canvas.clientWidth * r.pixelRatio), height: Math.round(canvas.clientHeight * r.pixelRatio) },
+      held: stage.turned ? 'upright' : 'sideways',
+      installed: isStandalone(),
+      settings: {
+        sharpness: s.sharpness, shadows: s.shadows, weather: s.weatherFx, saveBattery: s.saveBattery, sound: s.sound, worldSounds: s.worldSounds, speed: state.speed,
+      },
+      village: {
+        age: `${ERAS[state.era]!.name} (age ${state.era + 1} of ${ERAS.length})`, level: state.level, buildings: buildingIndex(state).player.length,
+        people: state.citizens.length - crowd, crowd,
+        sky: `${SEASONS[seasonAt(state)].name}, ${WEATHER[weatherAt(state)].name}, ${sunUp(skyTime(state)) ? 'day' : 'night'}`,
+      },
+    };
   }
 
   // ---- Actions ---------------------------------------------------------------
@@ -2564,6 +2669,7 @@ class Game {
       || this.glide !== null
       || this.moment.active
       || this.editor !== null
+      || this.check !== null
       || this.controls.moving
       || this.renderer.animating
       || now - this.lastInputAt < 800;
@@ -2579,14 +2685,22 @@ class Game {
     const dt = Math.min(0.1, raw / 1000);
 
     this.syncClock();
-    if (!this.editor) this.accumulator += dt * this.state.speed;
+    const { check } = this;
+    const village = check?.village ?? this.state;
+    if (!this.editor) this.accumulator += dt * village.speed;
     let steps = 0;
-    while (this.accumulator >= TICK && steps < 4 * this.state.speed) {
-      step(this.state, TICK);
+    while (this.accumulator >= TICK && steps < 4 * village.speed) {
+      step(village, TICK);
       this.accumulator -= TICK;
       steps++;
     }
     if (this.accumulator >= TICK) this.accumulator = 0;
+    if (check) {
+      // What happens in the copy is only a picture: nobody is told, paid or thanked.
+      village.events.length = 0;
+      village.localClock = this.state.localClock;
+      this.flyCheck(check, raw);
+    }
     this.handleEvents();
     if (this.selected && !this.state.byId.has(this.selected.id)) this.select(null);
     if (this.selectedPlot !== null && this.state.owned[this.selectedPlot]) this.select(null);
@@ -2615,7 +2729,7 @@ class Game {
     }
     if (!glide) this.moment.update(dt);
     this.clock += dt;
-    this.renderer.render(this.editor?.edit.state ?? this.state, this.accumulator / TICK, this.clock, dt);
+    this.renderer.render(this.check?.village ?? this.editor?.edit.state ?? this.state, this.accumulator / TICK, this.clock, dt);
     if (this.renderer.eraAnimating) {
       const pops = this.renderer.eraPops;
       if (pops > this.eraPopped && this.clock - this.lastEraPopAt >= 0.09) {
@@ -2649,19 +2763,25 @@ class Game {
       this.markWish();
       // While an age begins no sign and no hand stands over it, not even for a player who is busy and keeps their strip.
       this.renderer.hushed = this.moment.active;
-      if (this.moment.active) this.guide.rest();
+      if (this.moment.active || this.check) this.guide.rest();
       else {
         this.greetNewcomer();
         this.guide.update(this.state, this.guideContext());
         this.followGuide();
         this.showSuggestion();
       }
+      if (this.check) {
+        // Something wants an answer, such as the choice between two saves.
+        if (this.hud.sheetKind) this.stopCheck();
+        else this.checkLine?.update(this.check.left);
+      }
       if (this.hud.sheetKind) this.flyBack();
       this.map.update(this.state);
     }
     this.guide.frame();
     this.renderer.words.hand = this.guide.words;
-    if (now - this.lastSave > 10000) this.scheduleSave();
+    // The village stands still while the check runs: there is nothing to save.
+    if (now - this.lastSave > 10000 && !this.check) this.scheduleSave();
   };
 }
 

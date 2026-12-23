@@ -34,7 +34,7 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 | a villager with a letter | the wishes, theirs first: what each asks for, what it brings, and "Give" or "Show me" |
 | the level | the season, the coming weather, what grows faster and slower now |
 | the face | happiness: what lifts it and which need falls short |
-| the gear | Settings: Play, Looks, Village and Cloud. Five quick taps on the version in Looks bring out the cards for testing (frame meter, crowd test, test page) |
+| the gear | Settings: Play, Looks, Village and Cloud. Five quick taps on the version in Looks bring out the cards for testing (phone check, frame meter, crowd test, test page) |
 | the clipboard | what villagers wish for, a caravan's order first; over the strip the ships while one wants something, the season's festival, the merchant while he is here and the fish book |
 | the sign over a ship | the ships that want something, that one first: its name, what it asks for (with what there is only while that is too little), what it gives, how long it waits, and "Give" or "Show me" |
 | the map | the whole world, see below |
