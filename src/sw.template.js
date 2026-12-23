@@ -14,7 +14,7 @@ const CACHE = `meadowmere-${VERSION}`;
 const HASHES_KEY = './__hashes__';
 const ALL_AGE_URLS = Object.values(AGE_ASSETS).flat();
 const KNOWN = new Set(
-  [...CORE_ASSETS, ...ALL_AGE_URLS].map((url) => new URL(url, self.location.href).href),
+  ['./', ...CORE_ASSETS, ...ALL_AGE_URLS].map((url) => new URL(url, self.location.href).href),
 );
 
 /** True when a URL carries a content hash in its filename (immutable across releases). */
@@ -23,13 +23,15 @@ function isHashedUrl(absUrl) {
   return /\/(?:assets\/[^/]+-[A-Za-z0-9_-]{6,}\.(?:js|css)|(?:models-(?:base|a[1-7]|festivals|landmarks|tower_of_light|wind_garden|sky_lift)|land)\.[0-9a-f]{8}\.bin|thumbs\/[^/]+\.[0-9a-f]{8}\.png)$/.test(path);
 }
 
-/** Logical identity of an age asset, ignoring its content hash, so updates match older caches. */
+/** Logical identity of a deferred asset, ignoring its content hash, so updates match older caches. */
 function logicalAgeKey(absUrl) {
   const path = new URL(absUrl).pathname;
   const mModel = /\/(models-(?:a[2-7]|festivals|landmarks|tower_of_light|wind_garden|sky_lift))(?:\.[0-9a-f]{8})?\.bin$/.exec(path);
   if (mModel) return `${mModel[1]}.bin`;
   const mThumb = /\/(thumbs\/(?:[^/]+_a[2-7]|festival_(?!tent(?:\.[0-9a-f]{8})?\.png$)[^/]+|[a-z_]+_[0-3]|(?:tower_of_light|wind_garden|sky_lift)_[1-8]))(?:\.[0-9a-f]{8})?\.png$/.exec(path);
   if (mThumb) return `${mThumb[1]}.png`;
+  const mExtra = /\/(probe\.html|icons\/(?:research\.webp|emblems\.webp|icon-(?:192|512|maskable-512)\.png|apple-touch-icon\.png))$/.exec(path);
+  if (mExtra) return mExtra[1];
   return null;
 }
 
@@ -70,12 +72,16 @@ async function inspectOldCaches() {
   return { byUrl, staticHashes, heldAgeKeys };
 }
 
-/** Copies an unchanged file from an older cache when possible, else downloads it fresh. */
+/** Copies an unchanged file from an older cache when possible, else downloads it (reusing HTTP cache for hashed/first-visit assets). */
 async function storeAsset(cache, url, old) {
-  const req = new Request(url, { cache: 'reload' });
-  if (await cache.match(req, { ignoreSearch: true })) return;
   const abs = new URL(url, self.location.href).href;
-  const reusable = isHashedUrl(abs)
+  const hashed = isHashedUrl(abs);
+  // Content-hashed files are immutable, and on a first visit (no older cache) the browser HTTP
+  // cache can only hold the files just fetched for this release — avoid downloading them twice.
+  const cacheMode = hashed || (old.byUrl.size === 0 && url !== './index.html') ? 'default' : 'reload';
+  const req = new Request(url, { cache: cacheMode });
+  if (await cache.match(req, { ignoreSearch: true })) return;
+  const reusable = hashed
     || (Object.hasOwn(STATIC_HASHES, url) && old.staticHashes.get(abs) === STATIC_HASHES[url]);
   if (reusable) {
     const prev = old.byUrl.get(abs);
@@ -89,15 +95,24 @@ async function storeAsset(cache, url, old) {
   }
   const response = await fetch(req);
   if (!response.ok) throw new Error(`${url}: ${response.status}`);
+  // Store index.html under both './index.html' and './' so navigation to root never causes a second download.
+  if (url === './index.html') await cache.put(new Request('./'), response.clone());
   await cache.put(req, response);
 }
+
+/** Timestamp of the most recent page navigation so background caching yields during startup. */
+let lastNavAt = 0;
 
 /** Caches URLs not yet stored in `CACHE` one at a time; never fails on a dropped link. */
 async function cacheMissing(urls) {
   const cache = await caches.open(CACHE);
   for (const url of urls) {
+    while (Date.now() - lastNavAt < 2500) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
     try {
-      const req = new Request(url, { cache: 'reload' });
+      const abs = new URL(url, self.location.href).href;
+      const req = new Request(url, { cache: isHashedUrl(abs) ? 'default' : 'reload' });
       if (await cache.match(req, { ignoreSearch: true })) continue;
       const response = await fetch(req);
       if (response.ok) await cache.put(req, response);
@@ -171,6 +186,7 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET' || request.headers.has('Authorization')
       || new URL(request.url).origin !== self.location.origin) return;
+  if (request.mode === 'navigate') lastNavAt = Date.now();
   event.respondWith(
     caches.open(CACHE).then((cache) => cache.match(request, { ignoreSearch: true }).then((cached) => {
       if (cached) return cached;

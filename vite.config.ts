@@ -38,27 +38,30 @@ function offlineServiceWorker(): Plugin {
         fileHash.set(file, createHash('sha256').update(data).digest('hex').slice(0, 8));
       }
       const version = hash.digest('hex').slice(0, 12);
-      const coreAssets: string[] = ['./'];
+      const coreAssets: string[] = ['./index.html'];
       const ageAssets: Record<string, string[]> = {};
       const staticHashes: Record<string, string> = {};
       const hashedRe = /^(?:assets\/.+-[A-Za-z0-9_-]{6,}\.(?:js|css)|(?:models-(?:base|a[1-7]|festivals|landmarks|tower_of_light|wind_garden|sky_lift)|land)\.[0-9a-f]{8}\.bin|thumbs\/.+\.[0-9a-f]{8}\.png)$/;
+      const deferredExtraRe = /^(?:probe\.html|icons\/(?:research\.webp|emblems\.webp|icon-(?:192|512|maskable-512)\.png|apple-touch-icon\.png))$/;
       for (const file of assets) {
+        if (file === 'index.html') continue;
         // Age 1 installs with the core so a fresh village starts offline at once;
-        // later ages (2..7) are fetched after the game starts (or migrated on update).
-        // The landmarks, with their pictures (`<name>_<step>`), wait as the last of them.
+        // later ages (2..7), festival prizes, landmarks, Great Works, and non-boot icons
+        // are fetched right after the game starts (or migrated on update).
         const match = /^(?:models-a([2-7])(?:\.[0-9a-f]+)?\.bin|thumbs\/.+_a([2-7])(?:\.[0-9a-f]+)?\.png)$/.exec(file);
         const festival = /^(?:models-festivals(?:\.[0-9a-f]+)?\.bin|thumbs\/festival_(?!tent\b)[^/]+(?:\.[0-9a-f]+)?\.png)$/.test(file);
         const landmark = /^(?:models-landmarks|thumbs\/[a-z_]+_[0-3])(?:\.[0-9a-f]+)?\.(?:bin|png)$/.test(file);
         // So do the Great Works, each with its own pictures (`<name>_<1..8>`).
         const work = /^(?:models-|thumbs\/)(tower_of_light|wind_garden|sky_lift)(?:_[1-8])?(?:\.[0-9a-f]+)?\.(?:bin|png)$/.exec(file);
-        const age = match?.[1] ?? match?.[2] ?? work?.[1] ?? (festival ? 'festivals' : landmark ? 'landmarks' : undefined);
+        const extra = deferredExtraRe.test(file);
+        const age = match?.[1] ?? match?.[2] ?? work?.[1] ?? (festival ? 'festivals' : landmark ? 'landmarks' : extra ? 'extra' : undefined);
         const url = `./${file}`;
         if (age) (ageAssets[age] ??= []).push(url);
         else coreAssets.push(url);
         // Unhashed static assets (icons, fonts, manifest) carry their content hash so
         // future releases can copy them from the previous cache instead of downloading again.
         // ./ and index.html are always fetched fresh on every release.
-        if (file !== 'index.html' && !hashedRe.test(file)) {
+        if (!hashedRe.test(file)) {
           staticHashes[url] = fileHash.get(file)!;
         }
       }
