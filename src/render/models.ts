@@ -16,15 +16,23 @@ let gunzipQueue: Promise<unknown> = Promise.resolve();
 /**
  * WebKit is given a pack in pieces of this many bytes. Larger ones can end the whole page: with some files (the pack of the
  * first age was one) an empty page that only unpacks them dies as well. Seen in WebKit 27.2 on Windows from 16 KB on.
+ * Non-WebKit browsers unpack the full buffer in one write to avoid hundreds of async microtask hops on slow CPUs.
  */
 const PIECE = 4096;
+const UNCHUNKED_GUNZIP = typeof window !== 'undefined' && typeof navigator !== 'undefined'
+  && /(?:Chrome|Chromium|Firefox)\//i.test(navigator.userAgent)
+  && !/CriOS|FxiOS/i.test(navigator.userAgent);
 
 export function gunzip(buffer: ArrayBuffer): Promise<ArrayBuffer> {
   const run = async (): Promise<ArrayBuffer> => {
     const { readable, writable } = new DecompressionStream('gzip');
     const feed = async (): Promise<void> => {
       const writer = writable.getWriter();
-      for (let at = 0; at < buffer.byteLength; at += PIECE) await writer.write(new Uint8Array(buffer, at, Math.min(PIECE, buffer.byteLength - at)));
+      if (UNCHUNKED_GUNZIP) {
+        await writer.write(new Uint8Array(buffer));
+      } else {
+        for (let at = 0; at < buffer.byteLength; at += PIECE) await writer.write(new Uint8Array(buffer, at, Math.min(PIECE, buffer.byteLength - at)));
+      }
       await writer.close();
     };
     // Both at once: the pieces go in only as fast as what comes out is taken.
@@ -665,8 +673,17 @@ export class ModelLibrary {
       geometry.setAttribute('position', new THREE.BufferAttribute(model.positions, 3));
       geometry.setAttribute('normal', new THREE.BufferAttribute(model.normals, 3));
       geometry.setAttribute('color', new THREE.BufferAttribute(model.colors, 3));
-      geometry.computeBoundingBox();
-      geometry.computeBoundingSphere();
+      if (model.min && model.max) {
+        const box = new THREE.Box3(
+          new THREE.Vector3(model.min[0], model.min[1], model.min[2]),
+          new THREE.Vector3(model.max[0], model.max[1], model.max[2]),
+        );
+        geometry.boundingBox = box;
+        geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+      } else {
+        geometry.computeBoundingBox();
+        geometry.computeBoundingSphere();
+      }
       this.geometries.set(model.name, geometry);
       this.placeholders.delete(model.name);
       const missIdx = this.missing.indexOf(model.name);
@@ -705,8 +722,30 @@ export class ModelLibrary {
         if (!part.idle) count += g.getAttribute('position').count;
       }
       const full = mergeWithOffsets(base, entries);
-      full.computeBoundingBox();
-      full.computeBoundingSphere();
+      if (base.boundingBox) {
+        const box = base.boundingBox.clone();
+        for (const p of entries) {
+          const pb = p.geometry.boundingBox;
+          if (!pb) { box.makeEmpty(); break; }
+          const ox = p.offset[0], oy = p.offset[1], oz = p.offset[2];
+          if (pb.min.x + ox < box.min.x) box.min.x = pb.min.x + ox;
+          if (pb.min.y + oy < box.min.y) box.min.y = pb.min.y + oy;
+          if (pb.min.z + oz < box.min.z) box.min.z = pb.min.z + oz;
+          if (pb.max.x + ox > box.max.x) box.max.x = pb.max.x + ox;
+          if (pb.max.y + oy > box.max.y) box.max.y = pb.max.y + oy;
+          if (pb.max.z + oz > box.max.z) box.max.z = pb.max.z + oz;
+        }
+        if (!box.isEmpty()) {
+          full.boundingBox = box;
+          full.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+        } else {
+          full.computeBoundingBox();
+          full.computeBoundingSphere();
+        }
+      } else {
+        full.computeBoundingBox();
+        full.computeBoundingSphere();
+      }
       const prevFull = this.geometries.get(key);
       this.geometries.set(key, full);
       // Share `full`'s buffers for `bases` via drawRange instead of keeping a duplicate copy.

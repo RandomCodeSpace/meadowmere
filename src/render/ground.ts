@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { BUILDINGS, MAP_H, MAP_W, RING, isKind, type BuildingKind } from '../sim/defs';
 import { isDecoration } from '../sim/categories';
-import { hash2, regionAt, smoothNoise, tileIndex, type GameState } from '../sim/state';
+import { hash2, regionAt, smoothNoise, type GameState } from '../sim/state';
 import { CHUNK, CHUNKS_X, CHUNKS_Y, chunkAt } from './instances';
 import { pathAlone } from './paths';
 import { uploadFirst } from './upload';
@@ -146,16 +146,28 @@ export function wearInto(state: Pick<GameState, 'wildBelow' | 'byId' | 'building
     const y0 = b.y + inset, y1 = b.y + def.h - inset;
     const i1 = Math.min(width - 1, Math.ceil((x1 + out) * res));
     const j1 = Math.min(height - 1, Math.ceil((y1 + out) * res));
+    const out2 = out * out;
+    const invRes = 1 / res;
+    const invReach = reach > 0 ? 1 / reach : 0;
+    const invContact = 1 / CONTACT_REACH;
     for (let j = Math.max(1, Math.floor((y0 - out) * res)); j < j1; j++) {
-      const ty = (j + 0.5) / res;
-      const dy = Math.max(y0 - ty, 0, ty - y1);
+      const ty = (j + 0.5) * invRes;
+      const dy = ty < y0 ? y0 - ty : ty > y1 ? ty - y1 : 0;
+      const dy2 = dy * dy;
+      const row = j * width;
       for (let i = Math.max(1, Math.floor((x0 - out) * res)); i < i1; i++) {
-        const tx = (i + 0.5) / res;
-        const dx = Math.max(x0 - tx, 0, tx - x1);
-        const d = Math.sqrt(dx * dx + dy * dy);
-        const o = (j * width + i) * 4;
-        if (d < reach) data[o + 2] = 255 - (255 - data[o + 2]!) * (1 - wear * (1 - d / reach));
-        if (d < CONTACT_REACH) data[o + 3] = Math.max(data[o + 3]!, 255 * contact * (1 - d / CONTACT_REACH) ** 2);
+        const tx = (i + 0.5) * invRes;
+        const dx = tx < x0 ? x0 - tx : tx > x1 ? tx - x1 : 0;
+        const d2 = dx * dx + dy2;
+        if (d2 >= out2) continue;
+        const d = Math.sqrt(d2);
+        const o = (row + i) * 4;
+        if (d < reach) data[o + 2] = 255 - (255 - data[o + 2]!) * (1 - wear * (1 - d * invReach));
+        if (d < CONTACT_REACH) {
+          const u = 1 - d * invContact;
+          const v = 255 * contact * u * u;
+          if (v > data[o + 3]!) data[o + 3] = v;
+        }
       }
     }
   }
@@ -363,17 +375,23 @@ export class GroundCover {
     let nFlowers = 0;
     const seed = state.seed;
 
-    const wet = (x: number, y: number): boolean =>
-      x >= 0 && y >= 0 && x < MAP_W && y < MAP_H && state.water[tileIndex(x, y)] === 1;
+    const water = state.water;
+    const grid = state.grid;
 
     for (let y = 0; y < MAP_H; y++) {
+      const row = y * MAP_W;
+      const hasUp = y > 0;
+      const hasDn = y + 1 < MAP_H;
       for (let x = 0; x < MAP_W; x++) {
-        const t = tileIndex(x, y);
-        if (state.water[t] || paved?.[t]) continue;
-        if (!keepsGrass(state, state.grid[t]!)) continue;
+        const t = row + x;
+        if (water[t] || paved?.[t]) continue;
+        if (!keepsGrass(state, grid[t]!)) continue;
         // Keep the beach around a pond bare.
-        if (wet(x - 1, y) || wet(x + 1, y) || wet(x, y - 1) || wet(x, y + 1)
-          || wet(x - 1, y - 1) || wet(x + 1, y - 1) || wet(x - 1, y + 1) || wet(x + 1, y + 1)) continue;
+        const hasL = x > 0;
+        const hasR = x + 1 < MAP_W;
+        if ((hasL && water[t - 1]) || (hasR && water[t + 1])
+          || (hasUp && (water[t - MAP_W] || (hasL && water[t - MAP_W - 1]) || (hasR && water[t - MAP_W + 1])))
+          || (hasDn && (water[t + MAP_W] || (hasL && water[t + MAP_W - 1]) || (hasR && water[t + MAP_W + 1])))) continue;
 
         const c = chunkAt(x, y);
         // Meadow patches are thick with grass and flowers; elsewhere it is sparse.

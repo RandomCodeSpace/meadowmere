@@ -243,6 +243,9 @@ export interface PackedModel {
   colors: Float32Array;
   /** Per vertex, 1 where it glows after dark (see LIT_COLORS), 2 where it does so in its own colour (OWN_LIGHTS), 3 where no snow lies (SNOW_FREE_COLORS); null when there is none of these. */
   lit: Uint8Array | null;
+  /** Bounding box from the pack header, so `assemble` avoids rescanning all vertices. */
+  min?: [number, number, number];
+  max?: [number, number, number];
 }
 
 let srgbToLinear: Float32Array | null = null;
@@ -433,7 +436,7 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
       colors[o + 2] = colBuf[c + 2]!;
       if (lit) lit[k] = litColorBuf[ci]!;
     }
-    models.push({ name: entry.name, part: entry.part, positions, normals, colors, lit });
+    models.push({ name: entry.name, part: entry.part, positions, normals, colors, lit, min: entry.min, max: entry.max });
   }
   if (offset !== bytes.length) throw new Error('Model pack has unexpected bytes at the end');
   return models;

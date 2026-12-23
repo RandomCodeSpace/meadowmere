@@ -217,30 +217,63 @@ export class Terrain {
   /** How open to the sky each sample is, 1 on ridges and plains to about 0.4 deep in a gully: from how much higher the land round it stands. */
   private shelter(): Float32Array {
     const { width: W, height: H, heights: h } = this;
-    const out = new Float32Array(W * H).fill(1);
-    let from = h;
-    const blur = (source: Float32Array, r: number): Float32Array => {
-      const pass = (v: Float32Array, along: number, across: number, step: number, stride: number): Float32Array => {
-        const to = new Float32Array(v.length);
-        for (let line = 0; line < across; line++) {
-          let sum = 0;
-          const at = (q: number): number => v[line * stride + Math.min(along - 1, Math.max(0, q)) * step]!;
-          for (let q = -r; q <= r; q++) sum += at(q);
-          for (let q = 0; q < along; q++) {
-            to[line * stride + q * step] = sum / (2 * r + 1);
-            sum += at(q + r + 1) - at(q - r);
-          }
+    const len = W * H;
+    const out = new Float32Array(len).fill(1);
+    const tmp = new Float32Array(len);
+    const mean = new Float32Array(len);
+    const blur = (r: number): void => {
+      const inv = 1 / (2 * r + 1);
+      const wEnd = W - 1 - r;
+      for (let y = 0; y < H; y++) {
+        const row = y * W;
+        let sum = h[row]! * (r + 1);
+        for (let x = 1; x <= r; x++) sum += h[row + x]!;
+        for (let x = 0; x < r; x++) {
+          tmp[row + x] = sum * inv;
+          sum += h[row + x + r + 1]! - h[row]!;
         }
-        return to;
-      };
-      return pass(pass(source, W, H, 1, W), H, W, W, 1);
+        for (let x = r; x < wEnd; x++) {
+          tmp[row + x] = sum * inv;
+          sum += h[row + x + r + 1]! - h[row + x - r]!;
+        }
+        const last = h[row + W - 1]!;
+        for (let x = wEnd; x < W; x++) {
+          tmp[row + x] = sum * inv;
+          sum += last - h[row + x - r]!;
+        }
+      }
+      const hEnd = H - 1 - r;
+      for (let x = 0; x < W; x++) {
+        let sum = tmp[x]! * (r + 1);
+        for (let y = 1; y <= r; y++) sum += tmp[y * W + x]!;
+        for (let y = 0; y < r; y++) {
+          mean[y * W + x] = sum * inv;
+          sum += tmp[(y + r + 1) * W + x]! - tmp[x]!;
+        }
+        for (let y = r; y < hEnd; y++) {
+          mean[y * W + x] = sum * inv;
+          sum += tmp[(y + r + 1) * W + x]! - tmp[(y - r) * W + x]!;
+        }
+        const last = tmp[(H - 1) * W + x]!;
+        for (let y = hEnd; y < H; y++) {
+          mean[y * W + x] = sum * inv;
+          sum += last - tmp[(y - r) * W + x]!;
+        }
+      }
     };
     for (const [r, strength] of [[1, 0.9], [3, 0.42], [8, 0.13]] as const) {
-      const mean = blur(from, r);
-      for (let k = 0; k < out.length; k++) out[k] = out[k]! * (1 - Math.min(0.5, Math.max(-0.12, (mean[k]! - h[k]!) * strength)));
-      from = h;
+      blur(r);
+      for (let k = 0; k < len; k++) {
+        let d = (mean[k]! - h[k]!) * strength;
+        if (d > 0.5) d = 0.5;
+        else if (d < -0.12) d = -0.12;
+        out[k] = out[k]! * (1 - d);
+      }
     }
-    for (let k = 0; k < out.length; k++) out[k] = Math.min(1, Math.max(0, out[k]! * 0.86));
+    for (let k = 0; k < len; k++) {
+      const v = out[k]! * 0.86;
+      out[k] = v < 0 ? 0 : v > 1 ? 1 : v;
+    }
     return out;
   }
 

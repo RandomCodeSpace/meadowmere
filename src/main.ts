@@ -539,6 +539,11 @@ class Game {
       if (loaded && saved) this.welcomeBack(Date.now() - saved.savedAt);
       const word = NOT_WHOLE[how];
       if (word) this.hud.toast(word, 'bad');
+      // Start background next-age loading and offline caching strictly after the first frame has rendered.
+      setTimeout(() => {
+        this.prefetchAges();
+        registerServiceWorker(this);
+      }, 500);
     });
   }
 
@@ -2690,13 +2695,6 @@ async function boot(): Promise<void> {
     if (models.missing.length > 0) game.warnMissingModels();
     (window as unknown as { meadowmere: Game }).meadowmere = game;
     void navigator.storage?.persist?.();
-    // Start background next-age loading and offline caching after the first frame settles.
-    requestAnimationFrame(() => {
-      setTimeout(() => {
-        game.prefetchAges();
-        registerServiceWorker(game);
-      }, 500);
-    });
   } catch (error) {
     if (text) text.textContent = 'This device could not start the game (3D graphics unavailable).';
     throw error;

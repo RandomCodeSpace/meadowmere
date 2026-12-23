@@ -1486,6 +1486,7 @@ export class GameRenderer {
     this.renderer = new THREE.WebGLRenderer({
       canvas, antialias: (window.devicePixelRatio || 1) < 2.5, powerPreference: 'high-performance', alpha: false,
     });
+    if (import.meta.env.PROD) this.renderer.debug.checkShaderErrors = false;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
     this.scene.matrixWorldAutoUpdate = false;
