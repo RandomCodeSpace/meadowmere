@@ -3,6 +3,7 @@
 import { expect } from '@playwright/test';
 import { gainsOf } from '../../src/ui/facts';
 import { BUILDINGS, ERAS, HAND_SECONDS, improveSeconds } from '../../src/sim/defs';
+import { QUESTS } from '../../src/sim/quests';
 import { slowestProduceRate } from '../../src/sim/seasons';
 import { emptyState, upgradePrice, xpForLevel } from '../../src/sim/state';
 import {
@@ -142,7 +143,7 @@ test('at the barn limit its Build card opens the existing barn and its next upgr
   expect(ofKind(await snapshot(page), 'barn')).toHaveLength(1);
 });
 
-test('a tap on the town hall lists what the next era needs, with no way to clear it', async ({ page }) => {
+test('a tap on the town hall says what it is, and after the first goals what the next era needs, with no way to clear it', async ({ page }) => {
   await openGame(page);
   const hallAt = (): Promise<{ id: number; kind: string; x: number; y: number }> => page.evaluate(() => {
     const b = (window as GameWindow).meadowmere!.state.buildings.find((x) => x.kind.startsWith('townhall'))!;
@@ -158,6 +159,10 @@ test('a tap on the town hall lists what the next era needs, with no way to clear
   await tapMap(page, centre);
   const panel = page.locator('#panel');
   await expect(panel).toBeVisible();
+  // In the first minutes it only says what it is.
+  await expect(panel.locator('h2')).toHaveText('Town hall');
+  await expect(panel.locator('.about')).toContainText('Your village grows around it');
+  await page.evaluate((quest) => { (window as GameWindow).meadowmere!.state.quest = quest; }, QUESTS.findIndex((q) => q.id === 'market'));
   await expect(panel.locator('h2')).toHaveText(`${ERAS[1]!.name} 2/${ERAS.length}`);
   // No clearing it, and no raising it before its level; the next era's needs are listed (see eras.spec.ts).
   await expect(panel.locator('[data-act="remove"]')).toHaveCount(0);

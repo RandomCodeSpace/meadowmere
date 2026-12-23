@@ -5,10 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CROPS, CROP_ORDER, ERAS, FISH_ORDER, LANDMARKS, LANDMARK_KINDS, MAP_W, REQUEST_NEAR, RESOURCE_INFO, TECHS, TECH_ORDER, type BuildingKind } from '../src/sim/defs';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
 import {
-  TOWNHALL_X, TOWNHALL_Y, defNow, landError, landPrice, limitOf, markCanal, newGame, placeBuilding, plotIndex, plantCrop, refreshCapacity, improvementCost, insertBuilding, removeBuilding, xpForLevel, townHall, upgradeBuilding,
+  TOWNHALL_X, TOWNHALL_Y, defNow, landError, landPrice, limitOf, markCanal, newGame, placeBuilding, plotIndex, plantCrop, refreshCapacity, improvementCost, insertBuilding, removeBuilding, xpForLevel, placementError, townHall, upgradeBuilding, waitsForRoom,
   buildLimit, type Building, type GameState,
 } from '../src/sim/state';
-import { orderSource } from '../src/ui/play';
+import { firstMaker, laterMaker, orderSource, wishHelp } from '../src/ui/play';
 import { requestsOf, wishSpots } from '../src/sim/requests';
 import { recompute } from '../src/sim/sim';
 import { bringTo, takerOf } from '../src/sim/sites';
@@ -31,6 +31,14 @@ function place(state: GameState, kind: Parameters<typeof placeBuilding>[1], dx: 
   return b!;
 }
 
+/** The same on the free ground nearest to there. */
+function placeBy(state: GameState, kind: Parameters<typeof placeBuilding>[1], dx: number, dy: number): Building {
+  for (let r = 0; r < 12; r++) for (let y = dy - r; y <= dy + r; y++) for (let x = dx - r; x <= dx + r; x++) {
+    if (placementError(state, kind, TOWNHALL_X + x, TOWNHALL_Y + y) === null) return place(state, kind, x, y);
+  }
+  throw new Error(`no room for ${kind}`);
+}
+
 describe('what an order lacks', () => {
   it('leads to a ready building, then to one that makes it, then to what to sow or build', () => {
     const state = newGame(101);
@@ -41,6 +49,22 @@ describe('what an order lacks', () => {
     expect(orderSource(state, 'food').building).toBe(field);
     expect(orderSource(state, 'wood')).toMatchObject({ building: undefined, tool: { type: 'build', kind: 'woodcutter_lodge' } });
     expect(orderSource(state, 'wood').hint).toContain(RESOURCE_INFO.wood.from);
+  });
+});
+
+describe('a resource that nothing makes', () => {
+  it('names what to build for it, or what will make it and when that opens', () => {
+    const state = newGame(7);
+    state.level = 3;
+    expect(firstMaker(state, 'wood')).toBe('woodcutter_lodge');
+    expect(laterMaker(state, 'wood')).toBeNull();
+    expect(firstMaker(state, 'stone')).toBeNull();
+    expect(laterMaker(state, 'stone')).toEqual({ kind: 'stonecutter_yard', era: 1 });
+    state.era = 1;
+    state.level = 1;
+    expect(laterMaker(state, 'stone')).toEqual({ kind: 'stonecutter_yard', level: BUILDINGS.stonecutter_yard.level });
+    put(state, 'stonecutter_yard');
+    expect(laterMaker(state, 'stone')).toBeNull();
   });
 });
 
@@ -391,6 +415,71 @@ describe('the hand leads to the end of what can be done', () => {
     state.housing = 4;
     expect(guideStep(state, none)).toMatchObject({ kind: 'tile', text: 'A better home has room' });
     expect(guideStep(state, { tool: { type: 'none' }, selected: home })).toMatchObject({ kind: 'panel', act: 'upgrade' });
+  });
+
+  it('puts the market where it reaches the homes, by one whose villager wishes for it', () => {
+    const { state } = village();
+    state.coins = BUILDINGS.market.cost;
+    state.coins = 5000;
+    const far = placeBy(state, 'cottage', -10, 6);
+    const reach = BUILDINGS.market.marketRadius!;
+    const site = (): { x: number; y: number } => {
+      const step = handStep(state, building('market'));
+      expect(step).toMatchObject({ kind: 'place', building: 'market', reach });
+      return siteFor(state, step as Extract<GuideStep, { kind: 'place' }>)!;
+    };
+    const away = (at: { x: number; y: number }, b: Building): number => Math.hypot(at.x + BUILDINGS.market.w / 2 - b.x - 1, at.y + BUILDINGS.market.h / 2 - b.y - 1);
+    askFor(state, 'shops', far);
+    expect(away(site(), far)).toBeLessThanOrEqual(reach);
+    state.requests.slots[0]!.request = null;
+    // In the middle of three homes.
+    placeBy(state, 'cottage', -10, 10);
+    expect(away(site(), far)).toBeLessThanOrEqual(reach);
+  });
+
+  it('leads the player who asked to moving the market nearer when no more of them may be built', () => {
+    const { state, home } = village();
+    expect(removeBuilding(state, state.buildings.find((b) => b.kind === 'well')!.id)).not.toBeNull();
+    state.coins = 5000;
+    const market = placeBy(state, 'market', -10, 6);
+    const id = askFor(state, 'shops', home);
+    expect(wishHelp(state, id)).toEqual({ building: market });
+    expect(handStep(state, { ...none, wish: id })).toMatchObject({ kind: 'tile', id: market.id });
+    expect(handStep(state, { tool: { type: 'none' }, selected: market, wish: id })).toMatchObject({ kind: 'panel', act: 'move', text: 'Move it nearer' });
+    // Nobody is sent there who did not ask.
+    expect(handStep(state, none)).not.toMatchObject({ id: market.id });
+  });
+
+  it('keeps the coins for a plot of land that is the goal, and says what it costs', () => {
+    const { state } = village();
+    state.quest = state.goalUp = QUESTS.findIndex((q) => q.id === 'land1');
+    state.owned.fill(0);
+    state.owned[plotIndex(4, 4)] = 1;
+    Object.assign(state, { level: 3, coins: landPrice(state) - 1, population: 4, housing: 4 });
+    expect(handStep(state, none)).not.toMatchObject({ tool: 'build' });
+    expect(goalWaiting(state)).toBe(`🪧 A plot of wild land costs ${landPrice(state)} 🪙. Save up for it.`);
+    state.coins++;
+    expect(handStep(state, none)).toMatchObject({ kind: 'plot' });
+    expect(goalWaiting(state)).toBe(`🪧 Tap the wild land beside your village: ${landPrice(state)} 🪙.`);
+    state.level = 1;
+    expect(goalWaiting(state)).toContain('opens at level');
+  });
+
+  it('leaves the next room in a full store to the pen the goal waits for', () => {
+    const { state } = village();
+    state.coins = 5000;
+    const coop = placeBy(state, 'coop', 0, 4);
+    state.quest = state.goalUp = QUESTS.findIndex((q) => q.id === 'collect5');
+    state.stats.collected = 4;
+    state.time += 3600;
+    // Room for a harvest, but not for the eggs.
+    state.food = state.storage - 20;
+    recompute(state);
+    expect(waitsForRoom(state, coop)).toBe(true);
+    expect(handStep(state, none)).not.toMatchObject({ text: 'Tap to harvest' });
+    state.food = 0;
+    for (const b of state.buildings) b.crop = null;
+    expect(handStep(state, none)).toMatchObject({ kind: 'tile', id: coop.id });
   });
 
   it('ends with a seed what it began with a tap on the field, also when the store has just become full', () => {

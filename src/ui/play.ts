@@ -54,7 +54,12 @@ export function wishHelp(state: GameState, id: number): { give?: true; building?
     case 'bring': return wish.give ? { give: true } : {};
     case 'place': return build(ask.kinds);
     case 'path': return build(['road']);
-    case 'need': return build([ask.need === 'water' ? 'well' : 'market']);
+    case 'need': {
+      const kind = ask.need === 'water' ? 'well' : 'market';
+      // No more of them may be built: the one there is can move nearer.
+      const there = atBuildLimit(state, kind) ? state.buildings.find((b) => isKind(b.kind, kind) && !onWildLand(state, b)) : undefined;
+      return there ? { building: there } : build([kind]);
+    }
     case 'improve': return { building: state.byId.get(wish.building) };
     case 'assign': return { building: state.buildings.find((b) => isKind(b.kind, 'field') && !b.assign && !onWildLand(state, b)) };
     case 'count': return ask.stat === 'traded' ? { merchant: true } : {};
@@ -101,6 +106,17 @@ export function firstMaker(state: GameState, what: Stored): BuildingKind | null 
   const makers = makersOf(what);
   if (state.buildings.some((b) => makers.some((kind) => isKind(b.construction?.kind ?? b.kind, kind)))) return null;
   return makers.find((kind) => BUILDINGS[kind].category && BUILDINGS[kind].level <= state.level && (BUILDINGS[kind].era ?? 0) <= state.era) ?? null;
+}
+
+/** While nothing makes this and nothing that does may be built yet: what will, and the level or the age it opens at. */
+export function laterMaker(state: GameState, what: Stored): { kind: BuildingKind; level?: number; era?: number } | null {
+  // Those of the outer regions need land there first: no use to a player who asks for the first wood or stone.
+  const makers = makersOf(what).filter((kind) => BUILDINGS[kind].category && !BUILDINGS[kind].region);
+  if (firstMaker(state, what) || state.buildings.some((b) => makers.some((kind) => isKind(b.construction?.kind ?? b.kind, kind)))) return null;
+  const [kind] = makers.sort((a, b) => (BUILDINGS[a].era ?? 0) - (BUILDINGS[b].era ?? 0) || BUILDINGS[a].level - BUILDINGS[b].level);
+  if (!kind) return null;
+  const { era = 0, level } = BUILDINGS[kind];
+  return era > state.era ? { kind, era } : { kind, level };
 }
 
 /** Where more of a resource comes from: a ready building first, else one that makes it, else what to sow or build. */

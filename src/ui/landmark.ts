@@ -76,13 +76,13 @@ export class LandmarkView implements PanelView {
     return why === 'working' ? time : crates.map((c) => this.crate(state, c)).join('') + time;
   }
 
-  /** One thing the step takes: how much of it is there, and, while the stores have some to spare, a tap brings it. */
+  /** One thing the step takes: how much of it is there, and, while the stores have some to spare, a tap brings it. A pale one says why nothing can come. */
   private crate(state: GameState, { what, need, have, now }: Crate): string {
     const { icon: picture, name } = storedLook(state, what);
     const full = have >= need;
     const label = full ? `All the ${name} is there` : `${now > 0 ? 'Bring' : 'Nothing to spare yet:'} ${name}, ${have} of ${need} there`;
     return button(now > 0 ? 'go' : 'also', 'bring', label, `${icon(full ? 'check' : picture)}<span class="crate"><b>${have > 0 ? `${compact(have)}<small>/${compact(need)}</small>` : compact(need)}</b>`
-      + `<span class="bar"><i style="transform:scaleX(${(have / need).toFixed(3)})"></i></span></span>`, ` data-what="${what}"${now > 0 ? '' : ' disabled'}`);
+      + `<span class="bar"><i style="transform:scaleX(${(have / need).toFixed(3)})"></i></span></span>`, ` data-what="${what}"${now > 0 ? '' : ' aria-disabled="true"'}`);
   }
 
   act(act: string, pressed: HTMLElement): void {

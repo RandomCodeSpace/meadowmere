@@ -601,41 +601,30 @@ def stone_2():
 
 
 def stone_3():
-    """The masons' yard: a great arch goes up beside a slate-roofed lodge."""
+    """The masons' yard: a great pick stands in a tower of white blocks, beside a finished column and a low lodge."""
     paving(b.slate, h=.1)
-    # The lodge.
-    b.wall("stone", (1.6, .56, .66), (-.02, .58, .43), "stone")
+    b.wall("stone", (1.6, .56, .56), (-.02, .62, .38), "stone")
 
     def roof():
-        b.tiles(0, 0, .76, .4, 1.72, .4, 4, 8, SLATE)
-        c.gable_roof(.56, 1.6, .38, (0, 0, .76), "#A69F92", "y")
-    across(roof, (-.02, .58))
-    b.window(.78, .58, .48, .24, .28, side=True, shutters="#425779", style="stone")
-    # The arch: piers, wedge stones, a keystone in gold light.
-    x, y, r, z = -.2, -.12, .54, 1.1
-    for s in (-1, 1):
-        for i in range(4):
-            block(x+s*r, y, .1+.25*i, .34-.03*(i % 2), .44-.03*(i % 2), .245, ROCK[(i+(s > 0)) % 2+2])
-    n = 7
-    for i in range(n):
-        a0, a1 = math.pi*(i+.04)/n, math.pi*(i+.96)/n
-        lo, hi = r-.16, r+(.26 if i == n//2 else .17)
-        q = [(x+lo*math.cos(a0), z+lo*math.sin(a0)), (x+hi*math.cos(a0), z+hi*math.sin(a0)), (x+hi*math.cos(a1), z+hi*math.sin(a1)), (x+lo*math.cos(a1), z+lo*math.sin(a1))]
-        b.prism(q, y, .52 if i == n//2 else .42, "#F6E6B8" if i == n//2 else ROCK[i % 2+2])
-    # Wooden centring still holds it.
-    for i in range(6):
-        a, q = math.pi*i/6, math.pi*(i+1)/6
-        beam((x+.33*math.cos(a), y-.1, z+.33*math.sin(a)), (x+.33*math.cos(q), y-.1, z+.33*math.sin(q)), .06, b.light)
-    beam((x-.34, y-.1, z), (x+.34, y-.1, z), .07, b.wood)
-    beam((x, y-.1, z), (x, y-.1, z+.3), .06, b.wood)
-    for s in (-1, 1):
-        beam((x+s*.3, y-.1, .1), (x+s*.3, y-.1, z), .06, b.wood)
-    # Dressed blocks.
+        b.tiles(0, 0, .66, .4, 1.72, .36, 4, 6, SLATE)
+        c.gable_roof(.56, 1.6, .34, (0, 0, .66), "#A69F92", "y")
+    across(roof, (-.02, .62))
+    b.window(.78, .62, .42, .24, .26, side=True, shutters="#425779", style="stone")
+    # Blocks as white as the quarry gives them, large ones, in two steps.
+    fair = ("#F6EFDC", "#E9DFC8", "#FBF6E8")
+    for x, y, z, w, d, h, col in ((.3, -.3, .1, .78, .74, .5, 1), (.36, -.24, .6, .6, .58, .42, 0), (.76, -.72, .1, .34, .34, .28, 2)):
+        block(x, y, z, w, d, h, fair[col])
+    # Chisel marks: this one is half dressed.
     for i in range(3):
-        for j in range(3-i):
-            block(.72, -.4+.33*j+.165*i, .1+.21*i, .42, .31, .2, ("#EFE8D6", "#D7CDB5", "#C6C1AE")[(i+j) % 3])
-    rock(.34, -.72, .08, .54, .4, .3, 9)
-    pick_in(3, .34, -.72, .38)
+        box((.05, .02, .3), (.1+.17*i, -.68, .35), "#CDBF9F", (0, 14, 0))
+    pick_in(3, .36, -.24, 1.02, 1.35)
+    # The finished column, with its capital.
+    cx, cy = -.56, -.3
+    block(cx, cy, .1, .5, .5, .14, fair[1])
+    spun(((.19, .24), (.17, .34), (.155, 1.12), (.2, 1.2)), cx, cy, fair[2], 12)
+    block(cx, cy, 1.2, .5, .5, .15, fair[0])
+    for x, y, q in ((-.2, -.76, .13), (-.86, -.78, .1)):
+        rock(x, y, .08, 2*q, 1.7*q, q, 5)
 
 
 def bottle(x, y, r, h, mouth=True):
@@ -1806,10 +1795,18 @@ def mill_3():
     # A roof with a steep skirt and a flat crown.
     pts = [(-.6, 1.08), (-.44, 1.62), (0, 1.92), (.44, 1.62), (.6, 1.08)]
     b.prism([(x+u*.94, z-.02) for u, z in pts[::-1]], y0, d-.14, "#A69F92")
+    # The slope away from the wheel is seen where the mill is turned: flat slates.
+    for (u0, z0), (u1, z1) in ((pts[0], pts[1]), (pts[1], pts[2])):
+        L = math.hypot(u1-u0, z1-z0)
+        out = (-(z1-z0)/L, (u1-u0)/L)
+        for i in range(2):
+            for j in range(5):
+                at = lambda f, g, lift: (x+u0+(u1-u0)*f+out[0]*lift, y0-d/2+d*g, z0+(z1-z0)*f+out[1]*lift)
+                c.mesh([at(i/2, (j+1)/5, .085), at(i/2, j/5, .085), at((i+1)/2, j/5, .065), at((i+1)/2, (j+1)/5, .065)], [(0, 1, 2, 3)], SLATE[(i*3+j*5+1) % 4])
     for (u0, z0), (u1, z1), rows in ((pts[4], pts[3], 3), (pts[3], pts[2], 3), (pts[0], pts[1], 1), (pts[1], pts[2], 1)):
         L = math.hypot(u1-u0, z1-z0)
         a = math.degrees(math.atan2(z1-z0, u1-u0))
-        cols = 6 if rows > 1 else 1
+        cols = 5 if rows > 1 else 1
         for i in range(rows):
             f = (i+.5)/rows
             for j in range(cols):
@@ -1829,8 +1826,14 @@ def mill_3():
     b.arch(x-.18, -.635, .12, .5, .66, b.pale, .08)
     b.entrance(x-.18, -.66, .12, .38, .56, "#35607F")
     b.window(x+.3, -.63, .62, .22, .28, shutters="#425779", style="stone")
-    for y in (-.3, .46):
-        b.window(x+.545, y, .82, .2, .28, side=True, style="stone")
+    b.window(x+.545, .46, .82, .2, .28, side=True, style="stone")
+    # The two walls at the back.
+    back_stones(x, .78, .62, 1.06, .98, "n", ("#C6C1AE", "#D7CDB5", "#B3B3A8"), (.3, .17), 6)
+    back_window(x-.26, .78, .58, .24, .28, "n", "#425779")
+    back_window(x+.2, .755, 1.3, .3, .34, "n", b.light, "#4A2F22", 0)
+    back_stones(x-.54, .08, .62, 1.38, .98, "w", ("#C6C1AE", "#D7CDB5", "#B3B3A8"), (.3, .17), 6)
+    for y in (-.28, .44):
+        back_window(x-.54, y, .62, .24, .28, "w", "#425779")
     sack(-.02, -.84, .1, .15)
     sheaf(-.86, -.74, .1, .8)
     paddle_wheel((LOG, "#A56E3A"), b.dark, ("#DDA05C", "#C98A4B"), GOLD)
@@ -1857,10 +1860,16 @@ def mill_4():
     for z in (1.05, 1.67):
         for u in (-.26, .26):
             b.window(x+u, y-.685, z, .24, .32, style="brick")
-    for z in (.48, 1.05, 1.67):
+    for z in (1.05, 1.67):  # none lower: the wheel turns there
         for v in (-.32, .3):
             b.window(x+.535, y+v, z, .22, .3, side=True, style="brick")
     b.entrance(x-.2, y-.7, .12, .44, .56, "#1F6F69")
+    for z in (.44, 1.05, 1.67):
+        back_window(x+.22, y+.68, z, .26, .32, "n", lit="#FFDE86")
+        for v in (-.34, .16):
+            back_window(x-.53, y+v, z, .24, .3, "w")
+    back_stones(x, y+.68, 1.05, 1.0, 1.7, "n", ("#DA6545", "#CC5136"), (.21, .12), 60)
+    back_stones(x-.53, y, 1.05, 1.3, 1.7, "w", ("#DA6545", "#CC5136"), (.21, .12), 60)
     # Hoist and sacks.
     beam((x+.0, y-.6, 1.98), (x+.0, -1.0, 2.0), .07, IRON)
     with b.moving("hoist", (x, -.96, 1.96), b.ACROSS):
@@ -1894,6 +1903,10 @@ def mill_5():
     b.entrance(x-.22, y-.66, .12, .38, .56, "#7A2F4B")
     for v in (-.36, .06, .46):
         put(lambda: lights(.34), x+.525, y+v, .24, 90)
+    for u in (.02, .34):
+        back_window(x+u, y+.65, .6, .2, .5, "n", "#E9D6AE", "#FFDE86")
+    for v in (-.36, .02):
+        back_window(x-.52, y+v, .6, .22, .5, "w", "#E9D6AE", "#FFDE86")
     # The silo, with a gold sheaf painted as its sign.
     sx, sy = -.66, .56
     cyl(.31, 2.0, (sx, sy, 1.12), WHITE, 16)
@@ -1925,6 +1938,8 @@ def mill_6():
         soft_box((w+.08, d+.08, .07), (x-(1.1-w)/2, y, z0+h+.03), WHITE, .02)
         pane(x-.12, y-d/2, z0+h*.5, w*.62, h*.68, lines=3-k//2)
         pane(x-(1.1-w)/2+w/2, y+.08, z0+h*.5, d*.62, h*.62, side=True, lines=2)
+        back_window(x-(1.1-w)/2, y+d/2, z0+h*.52, w*.6, h*.5, "n", IRON, GLASS)
+        back_window(x-(1.1-w)/2-w/2, y, z0+h*.52, d*.5, h*.5, "w", IRON, GLASS)
     hedge_box(x-.2, -.6, .82, .62, .16)
     hedge_box(x-.2, -.24, 1.45, .56, .16)
     solar(x-.24, .3, 2.0, .42, .3)
@@ -1985,7 +2000,7 @@ RED_CAP, AMBER_CAP = "#E0452F", "#F2A035"
 
 def toadstool(x, y, z, s=1., cap=RED_CAP, stem="#FBEED3", dots="#FFF8EA"):
     """The forager's sign: a great red cap with white dots. `s` is its width."""
-    n = 14 if s > .5 else 10
+    n = 14 if s > .5 else 10 if s > .37 else 8
     cone(.15*s, .1*s, .52*s, (x, y, z+.26*s), stem, 10)
     cone(.12*s, .19*s, .06*s, (x, y, z+.42*s), "#F4DDB4", 10)
     spun(((.12*s, z+.5*s), (.46*s, z+.47*s)), x, y, "#F1D6AC", n, False)
@@ -2073,31 +2088,37 @@ def forage_2():
 
 
 def forage_3():
-    """A round stone cottage under a slate cap as wide as a mushroom's."""
+    """A round stone cottage under a cap of warm grey slates as wide as a mushroom's, with moss on it."""
     paving(b.slate, h=.1)
     x, y, r = -.14, .1, .54
     cyl(r-.01, .9, (x, y, .55), "#A69F92", 16)
-    for k in range(5):
+    for k in range(4):  # the cap hides what is above
         for i in range(12):
             a = (i+.5*(k % 2))*tau/12
             if -2.9 < (a+math.pi) % tau-math.pi < 1.3:
                 box((.06, .262, .165), (x+r*math.cos(a), y+r*math.sin(a), .19+.176*k), ("#C6C1AE", "#B3B3A8", "#D7CDB5", "#BAB6A4")[(i*3+k*2) % 4], (0, 0, math.degrees(a)))
     prof = ((.9, .86), (.92, .96), (.78, 1.2), (.52, 1.48), (.26, 1.72), (.08, 1.9))
-    n = 18
-    spun(((.5, .9), (.92, .86)), x, y, "#7F96A8", n, False)
+    n = 16
+    warm = ("#8E8272", "#A89A86", "#B8AB97", "#9A8D7A")
+    spun(((.5, .9), (.92, .86)), x, y, "#D9C6A2", n, False)
     for k, ((r0, z0), (r1, z1)) in enumerate(zip(prof, prof[1:])):
         for i in range(n):
             a0, a1 = i*tau/n, (i+1)*tau/n
             q = [(x+rr*math.cos(a), y+rr*math.sin(a), z) for rr, z, a in ((r0+.03*(k > 0), z0-.01, a0), (r0+.03*(k > 0), z0-.01, a1), (r1, z1, a1), (r1, z1, a0))]
-            c.mesh(q, [(0, 1, 2, 3)], SLATE[1+(i*2+k) % 3] if k else SLATE[0])
+            c.mesh(q, [(0, 1, 2, 3)], "#86A552" if (i*5+k*3) % 11 == 0 else warm[1+(i*2+k) % 3] if k else warm[0])
     ball(.09, (x, y, 1.92), GOLD)
     stone_chimney(x+.42, y+.36, 1.1, 1.75, .24)
     b.arch(x-.02, y-r-.03, .1, .54, .72, b.pale, .16)
     b.entrance(x-.02, y-r-.1, .1, .4, .58, "#35607F")
     put(lambda: b.window(0, 0, 0, .22, .28, side=True, shutters="#425779", style="stone"), x+r*.98, y-.05, .56, -4)
+    # Two grow on the roof itself.
+    for u, v, z, s, cap in ((.5, -.42, 1.1, .4, RED_CAP), (-.24, -.62, 1.08, .32, AMBER_CAP)):
+        cone(.13*s, .13*s, .5*s, (x+u, y+v, z+.25*s), "#FBEED3", 6)
+        spun(((.5*s, z+.48*s), (.42*s, z+.72*s), (.08*s, z+.89*s)), x+u, y+v, cap, 8)
+        for a, q, h in ((-.8, .27, .82), (-1.8, .42, .7), (.2, .42, .7)):
+            ball(.1*s, (x+u+q*s*math.cos(a), y+v+q*s*math.sin(a), z+h*s), "#FFF8EA", scale=(1, 1, .55))
     toadstool(.64, -.5, .08, .8)
     toadstool(.3, -.82, .08, .4, AMBER_CAP)
-    toadstool(.86, -.84, .08, .32)
     trug(-.72, -.62, .1, .2)
 
 

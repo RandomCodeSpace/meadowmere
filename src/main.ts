@@ -28,7 +28,7 @@ import { fairMorningSeed } from './sim/weather';
 import { regionEra, resourceInfo } from './sim/eras';
 import { neededAges, nextAgeFor } from './sim/looks';
 import { groundFor, isParticular, roomForWork, storeKeeper, type Place } from './sim/places';
-import { edgePush, groundOffset, spanFor } from './render/view';
+import { besideHall, edgePush, groundOffset, spanFor } from './render/view';
 import { currentQuest, isEraGoal } from './sim/quests';
 import { assignCrop, switchHands } from './sim/hands';
 import { buildTime, bestSchool, improveTime, reasonText, researchError, startResearch, stopResearch } from './sim/research';
@@ -156,6 +156,8 @@ const EDGE_SPEED = 0.9;
  * a glide to a far place comes in to; and as near as a double tap goes.
  */
 const ZOOM_USUAL = 18;
+/** What the hand leads to stays this far (pixels) inside the free part of the screen: room for the hand and its words. */
+const LEAD_ROOM = { x: 90, y: 44 };
 const ZOOM_CLOSE = 8;
 
 /** How far (CSS pixels) a finger moves before a drag starts acting. */
@@ -279,6 +281,7 @@ class Game {
     say: (on) => this.hud.ageLine(on ? AGE_LINES[this.state.era] ?? null : null),
     over: () => {
       this.renderer.endScene();
+      this.prefetchAges();
       // The hall's strip stepped aside for it.
       if (this.selected && isKind(this.selected.kind, 'townhall')) this.hud.select(this.selected);
     },
@@ -649,6 +652,7 @@ class Game {
   prefetchAges(): void {
     const models = this.renderer.models;
     for (const age of neededAges(this.state)) void models.ensureAge(age);
+    if (this.renderer.eraAnimating || this.pendingEra !== null || this.moment.active) return;
     const next = nextAgeFor(this.state.era);
     if (next) void models.ensureAge(next, undefined, true);
   }
@@ -819,6 +823,19 @@ class Game {
     this.wishKey = key;
     const room = kind && isGreatWork(kind) ? roomForWork(this.state, kind) : null;
     this.renderer.setWishSpots(room ? { home: null, tiles: room.tiles } : kind && wishSpots(this.state, kind, this.wished));
+  }
+
+  private goalKey = '';
+  private goalAt: StageRect | null = null;
+
+  /** Where the level and the goal's words stand: no sign goes there. Measured only when they changed, before anything new is written in the frame. */
+  private goalWords(): StageRect | null {
+    const key = `${stage.width}|${stage.height}|${document.getElementById('quest')!.textContent}|${document.getElementById('ui')!.className}`;
+    if (key !== this.goalKey) {
+      this.goalKey = key;
+      this.goalAt = progressBox();
+    }
+    return this.goalAt;
   }
 
   /** What was in hand when a tap on wild land showed its price: building goes on once it is bought. */
@@ -1107,6 +1124,27 @@ class Game {
     };
   }
 
+  /**
+   * Brings what the hand leads to into sight, with the town hall as near to the middle as that allows. Each such thing in the
+   * middle would carry the view away from the village step by step: it comes back only when the next one is out of sight.
+   */
+  private leadTo(x: number, y: number, free = this.freeArea()): void {
+    const hall = townHall(this.state);
+    if (!hall || !free) {
+      this.glideTo(x, y, free);
+      return;
+    }
+    const c = centreOf(hall);
+    const r = this.renderer;
+    // As far apart as they will be at the zoom the glide ends with.
+    const nearer = r.view.span / Math.min(r.view.span, ZOOM_USUAL);
+    const a = r.groundToScreen(x, y);
+    const b = r.groundToScreen(c.x, c.y);
+    const at = besideHall((b.x - a.x) * nearer, (b.y - a.y) * nearer, (free.r - free.l) / 2, (free.b - free.t) / 2, LEAD_ROOM);
+    const off = groundOffset(at.x, at.y, Math.min(r.view.span, ZOOM_USUAL), Math.min(stage.width, stage.height));
+    this.glideTo(x - off.x, y - off.z, free);
+  }
+
   /** Goes to a place on the map: its building with its panel open, its land with the price, or just there. */
   private goTo(place: Place): void {
     this.setTool({ type: 'none' });
@@ -1163,7 +1201,7 @@ class Game {
     const lost = (this.leads || this.guide.armed) && !this.glide && !this.stroke ? this.guide.lost : null;
     if (!lost) return;
     this.leads = this.guide.armed = false;
-    this.glideTo(lost.x, lost.y);
+    this.leadTo(lost.x, lost.y);
   }
 
   /** Two quick taps: closer to what is under the finger, or from close by back out again. */
@@ -1223,7 +1261,7 @@ class Game {
     const place = this.guide.byGoal && stepPlace(this.state, handStep(this.state, this.guideContext()));
     if (!place) return false;
     this.guide.ask();
-    this.glideTo(place.x, place.y);
+    this.leadTo(place.x, place.y);
     return true;
   }
 
@@ -1274,7 +1312,7 @@ class Game {
     if (this.hud.sheetKind) return;
     const place = stepPlace(this.state, handStep(this.state, this.guideContext()));
     const free = this.freeArea();
-    if (place && free && !this.inSight(place.x, place.y, free) && !this.guide.preview()) this.glideTo(place.x, place.y, free);
+    if (place && free && !this.inSight(place.x, place.y, free) && !this.guide.preview()) this.leadTo(place.x, place.y, free);
   }
 
   /** Opens the panel for a plot of wild land. */
@@ -1609,6 +1647,10 @@ class Game {
     if (!b || BUILDINGS[b.kind].upgradeTo !== to) return;
     const price = upgradeBuilding(this.state, b.id);
     if (price === null) return;
+    if (isKind(b.kind, 'townhall')) {
+      const next = nextAgeFor(this.state.era);
+      if (next) this.renderer.prepareAge(next);
+    }
     const def = BUILDINGS[to];
     const c = centreOf(b);
     this.audio.play('place', { pitch: 1.2 });
@@ -1700,9 +1742,14 @@ class Game {
   private bringTo(kind: SiteKind, what: Stored): void {
     const amount = bringTo(this.state, kind, what);
     if (!amount) {
-      const { name, reason } = siteOf(this.state, kind);
-      this.hud.toast(`🔨 ${name}: ${(reason || 'your stores have nothing to spare').toLowerCase()}`, 'bad');
-      this.audio.play('error');
+      const { name, reason, crates } = siteOf(this.state, kind);
+      const crate = crates.find((c) => c.what === what);
+      const { emoji, name: goods } = resourceInfo(what, this.state.era);
+      if (crate && crate.have >= crate.need) this.hud.toast(`${emoji} All the ${goods.toLowerCase()} is there`, 'info');
+      else {
+        this.hud.toast(reason ? `🔨 ${name}: ${reason.toLowerCase()}` : what === 'food' ? `${emoji} Your villagers need this food. Bring some later` : `${emoji} Not enough ${goods.toLowerCase()} in your store yet`, 'bad');
+        this.audio.play('error');
+      }
       return;
     }
     const spot = siteSpot(this.state, kind);
@@ -2290,9 +2337,9 @@ class Game {
           break;
         }
         case 'era': {
-          this.prefetchAges();
           const from = this.renderer.currentEra >= 0 ? this.renderer.currentEra : Math.max(0, event.era - 1);
           this.beginEraTransition(from, event.era);
+          this.prefetchAges();
           break;
         }
         case 'merchant':
@@ -2420,6 +2467,7 @@ class Game {
   private finishEra(era: number): void {
     this.pendingEra = null;
     this.moment.named();
+    if (!this.moment.active) this.prefetchAges();
     const def = ERAS[era];
     if (!def) return;
     const hall = townHall(this.state);
@@ -2532,6 +2580,7 @@ class Game {
     }
     if (now - this.lastHud > 120) {
       this.lastHud = now;
+      this.renderer.words.goal = this.goalWords();
       this.hud.update(this.state);
       this.syncCover();
       // A strip about something else: the label of what was tapped before goes.

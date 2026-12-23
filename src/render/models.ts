@@ -6,16 +6,30 @@ import { packFile } from '../assets';
 import { BOUNDARY_CORNERS, BUILDINGS, STAND_INS, familyOf, type BuildingKind, type GreatWorkKind } from '../sim/defs';
 import { LAST_AGE, ageLookOf, lookOf } from '../sim/looks';
 import { movesByItself } from './motion';
-import { BASE_PACK_FILE, LANDMARK_PACK_FILE, agePackFile, allModelKeys, decodePack, greatWorkOf, greatWorkPackFile, isGzip, isLandmarkModel, splitModelKeys, type PackedModel } from './pack';
-import { clusterTriangles, visibleTriangleSteps, type ViewSet } from './visible';
+import { BASE_PACK_FILE, LANDMARK_PACK_FILE, agePackFile, allModelKeys, decodePack, greatWorkOf, greatWorkPackFile, isGzip, isLandmarkModel, packAgeOf, splitModelKeys, type PackedModel } from './pack';
+import type { Stretch } from './shared';
+import { clusterTriangles, frontFacingTriangles, visibleTriangleSteps, type ViewSet } from './visible';
 
 /** Serialises gzip decompression so WebKit never runs overlapping DecompressionStream instances. */
 let gunzipQueue: Promise<unknown> = Promise.resolve();
 
+/**
+ * WebKit is given a pack in pieces of this many bytes. Larger ones can end the whole page: with some files (the pack of the
+ * first age was one) an empty page that only unpacks them dies as well. Seen in WebKit 27.2 on Windows from 16 KB on.
+ */
+const PIECE = 4096;
+
 export function gunzip(buffer: ArrayBuffer): Promise<ArrayBuffer> {
-  const run = (): Promise<ArrayBuffer> => {
-    const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return new Response(stream).arrayBuffer();
+  const run = async (): Promise<ArrayBuffer> => {
+    const { readable, writable } = new DecompressionStream('gzip');
+    const feed = async (): Promise<void> => {
+      const writer = writable.getWriter();
+      for (let at = 0; at < buffer.byteLength; at += PIECE) await writer.write(new Uint8Array(buffer, at, Math.min(PIECE, buffer.byteLength - at)));
+      await writer.close();
+    };
+    // Both at once: the pieces go in only as fast as what comes out is taken.
+    const [out] = await Promise.all([new Response(readable).arrayBuffer(), feed()]);
+    return out;
   };
   const next = gunzipQueue.then(run, run);
   gunzipQueue = next.catch(() => undefined);
@@ -89,24 +103,32 @@ interface Job {
   steps: Generator<void, Uint8Array> | null;
 }
 
+/** Vertex count drawn by a geometry (respecting drawRange when it is a shared view). */
+function drawnVerts(geometry: THREE.BufferGeometry): number {
+  const count = geometry.getAttribute('position').count;
+  return geometry.drawRange.count < count ? geometry.drawRange.count : count;
+}
+
 /** Merges base geometry and translated part geometries without cloning buffers or importing BufferGeometryUtils. */
 function mergeWithOffsets(
   base: THREE.BufferGeometry,
   parts: readonly { geometry: THREE.BufferGeometry; offset: readonly [number, number, number] }[],
 ): THREE.BufferGeometry {
-  let totalVerts = base.getAttribute('position').count;
+  const baseVerts = drawnVerts(base);
+  let totalVerts = baseVerts;
   for (const p of parts) totalVerts += p.geometry.getAttribute('position').count;
   const positions = new Float32Array(totalVerts * 3);
   const normals = new Float32Array(totalVerts * 3);
   const colors = new Float32Array(totalVerts * 3);
 
-  const basePos = base.getAttribute('position').array as Float32Array;
-  const baseNor = base.getAttribute('normal').array as Float32Array;
-  const baseCol = base.getAttribute('color').array as Float32Array;
+  const baseFloats = baseVerts * 3;
+  const basePos = (base.getAttribute('position').array as Float32Array).subarray(0, baseFloats);
+  const baseNor = (base.getAttribute('normal').array as Float32Array).subarray(0, baseFloats);
+  const baseCol = (base.getAttribute('color').array as Float32Array).subarray(0, baseFloats);
   positions.set(basePos, 0);
   normals.set(baseNor, 0);
   colors.set(baseCol, 0);
-  let offset = basePos.length;
+  let offset = baseFloats;
 
   for (const p of parts) {
     const pos = p.geometry.getAttribute('position').array as Float32Array;
@@ -137,7 +159,7 @@ function finish(job: Job, full: THREE.BufferGeometry, keep: Uint8Array): void {
   let kept = 0;
   for (let t = 0; t < keep.length; t++) kept += keep[t]!;
   for (const name of ['position', 'normal', 'color']) {
-    const attribute = full.getAttribute(name) as THREE.BufferAttribute | undefined;
+    const attribute = full.getAttribute(name);
     if (!attribute) continue;
     const size = attribute.itemSize;
     const stride = 3 * size;
@@ -247,8 +269,14 @@ export class ModelLibrary {
   private geometries = new Map<string, THREE.BufferGeometry>();
   /** What the screen draws of each model (see `screen`). */
   private screens = new Map<string, THREE.BufferGeometry>();
+  /** Dynamic stretch of `get(key)` covering all front-facing (+ idle) triangles on screen (zero extra geometry). */
+  private nearStretches = new Map<string, Stretch>();
+  /** Dynamic stretch of `get(key)` covering only non-idle front-facing triangles in chunk draws (zero extra geometry). */
+  private stillStretches = new Map<string, Stretch>();
   private fars = new Map<string, THREE.BufferGeometry>();
   private queue: Job[] = [];
+  private lightenedKeys = new Set<string>();
+  private workScheduled = false;
   /** Model keys that fell back to a placeholder block. */
   readonly missing: string[] = [];
   private placeholders = new Set<string>();
@@ -389,6 +417,31 @@ export class ModelLibrary {
   }
 
   /**
+   * Stretch of `get(key)` drawn on screen for whole-map meshes after
+   * `cullBackfaces` reorders front-facing triangles to the front of `full`
+   * (zero extra `BufferGeometry`). Shadows still draw all of `get(key)`.
+   */
+  nearStretch(key: string): Stretch | undefined {
+    return this.nearStretches.get(key);
+  }
+
+  /**
+   * Stretch of `get(key)` covering only its non-idle triangles (for animated
+   * buildings): shrinks to culled front-facing still triangles once
+   * `cullBackfaces` runs — with no second geometry.
+   */
+  stillStretch(key: string): Stretch | undefined {
+    const baseStill = this.still.get(key);
+    if (!baseStill) return undefined;
+    let stretch = this.stillStretches.get(key);
+    if (!stretch) {
+      stretch = { geometry: this.get(key), start: 0, count: baseStill.drawRange.count };
+      this.stillStretches.set(key, stretch);
+    }
+    return stretch;
+  }
+
+  /**
    * A coarser model for when it is small on screen (zoomed far out). The
    * whole model until `lighten` has made it.
    */
@@ -416,6 +469,82 @@ export class ModelLibrary {
   }
 
   /**
+   * Reorders `full`'s non-indexed triangles in place for a fixed-turn model or
+   * crop so front-facing triangles sit at the front:
+   *   `[baseKept | nonIdleKept | idle | baseDropped | nonIdleDropped]`
+   * Screen draws use `drawStretch` (`nearStretch` / `stillStretch`) on `full`
+   * while shadows draw all of `full` — zero extra `BufferGeometry` or index buffer.
+   */
+  cullBackfaces(key: string, views: ViewSet): void {
+    if (!this.has(key) || this.lightenedKeys.has(key)) return;
+    this.lightenedKeys.add(key);
+    const full = this.get(key);
+    const posAttr = full.getAttribute('position') as THREE.BufferAttribute;
+    const norAttr = full.getAttribute('normal') as THREE.BufferAttribute;
+    const colAttr = full.getAttribute('color') as THREE.BufferAttribute;
+    const rawPos = posAttr.array as Float32Array;
+    const rawNor = norAttr.array as Float32Array;
+    const rawCol = colAttr.array as Float32Array;
+    const fullVerts = rawPos.length / 3;
+    const totalTris = fullVerts / 3;
+    const baseView = this.bases.get(key);
+    const baseVerts = baseView ? Math.min(fullVerts, baseView.drawRange.count) : fullVerts;
+    const baseTris = baseVerts / 3;
+    const stillView = this.still.get(key);
+    const stillVerts = stillView ? Math.min(fullVerts, stillView.drawRange.count) : fullVerts;
+    const stillTris = stillVerts / 3;
+    const idleTris = totalTris - stillTris;
+    const stillPos = stillVerts < fullVerts ? rawPos.subarray(0, stillVerts * 3) : rawPos;
+    const keep = frontFacingTriangles(stillPos, views);
+
+    let baseKept = 0;
+    for (let t = 0; t < baseTris; t++) baseKept += keep[t]!;
+    let stillKept = baseKept;
+    for (let t = baseTris; t < stillTris; t++) stillKept += keep[t]!;
+
+    const nearVerts = (stillKept + idleTris) * 3;
+    if (stillKept < stillTris) {
+      const nPos = new Float32Array(rawPos.length);
+      const nNor = new Float32Array(rawNor.length);
+      const nCol = new Float32Array(rawCol.length);
+      let o = 0;
+      const copyTri = (t: number): void => {
+        const s = t * 9;
+        for (let k = 0; k < 9; k++) {
+          nPos[o + k] = rawPos[s + k]!;
+          nNor[o + k] = rawNor[s + k]!;
+          nCol[o + k] = rawCol[s + k]!;
+        }
+        o += 9;
+      };
+      for (let t = 0; t < baseTris; t++) if (keep[t]) copyTri(t);
+      for (let t = baseTris; t < stillTris; t++) if (keep[t]) copyTri(t);
+      for (let t = stillTris; t < totalTris; t++) copyTri(t);
+      for (let t = 0; t < baseTris; t++) if (!keep[t]) copyTri(t);
+      for (let t = baseTris; t < stillTris; t++) if (!keep[t]) copyTri(t);
+      rawPos.set(nPos);
+      rawNor.set(nNor);
+      rawCol.set(nCol);
+      posAttr.needsUpdate = true;
+      norAttr.needsUpdate = true;
+      colAttr.needsUpdate = true;
+    }
+
+    if (nearVerts < fullVerts) {
+      const existing = this.nearStretches.get(key);
+      if (existing) existing.count = nearVerts;
+      else this.nearStretches.set(key, { geometry: full, start: 0, count: nearVerts });
+    }
+    if (stillView) {
+      stillView.setDrawRange(0, stillKept * 3);
+      const stretch = this.stillStretches.get(key);
+      if (stretch) stretch.count = stillKept * 3;
+      else this.stillStretches.set(key, { geometry: full, start: 0, count: stillKept * 3 });
+    }
+    if (baseView) baseView.setDrawRange(0, baseKept * 3);
+  }
+
+  /**
    * Works out, a few milliseconds a frame in the background, which triangles
    * of these models the camera can never see (see visible.ts), and leaves them
    * out of what `screen` draws: nothing changes on screen when that lands.
@@ -423,23 +552,33 @@ export class ModelLibrary {
    * for the models that have no hand-made one (see `handFar`).
    */
   lighten(keys: readonly string[], views: ViewSet, res: number, farCell: number, farRes: number): void {
-    const usable = keys.filter((key) => this.geometries.has(key) && !this.missing.includes(key));
+    const usable = keys.filter((key) => this.has(key) && !this.missing.includes(key) && !this.lightenedKeys.has(key));
     for (const key of usable) {
+      this.lightenedKeys.add(key);
       this.queue.push({ key, target: this.screen(key), views, res, farCell: 0, positions: null, from: null, steps: null });
     }
-    for (const key of usable) {
-      if (this.handFar(key)) continue;
-      this.queue.push({ key, target: this.far(key), views, res: farRes, farCell, positions: null, from: null, steps: null });
+    if (farCell > 0) {
+      for (const key of usable) {
+        if (this.handFar(key)) continue;
+        this.queue.push({ key, target: this.far(key), views, res: farRes, farCell, positions: null, from: null, steps: null });
+      }
     }
-    if (this.queue.length > 0) this.scheduleWork(150);
+    if (this.queue.length > 0 && !this.workScheduled) this.scheduleWork(150);
   }
 
   private scheduleWork(delay = 0): void {
+    this.workScheduled = true;
     const ric = (typeof window !== 'undefined'
       ? (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
       : undefined);
     if (delay > 0) {
-      setTimeout(() => this.scheduleWork(0), delay);
+      setTimeout(() => {
+        if (this.queue.length === 0) {
+          this.workScheduled = false;
+          return;
+        }
+        this.scheduleWork(0);
+      }, delay);
     } else if (ric) {
       ric(this.work, { timeout: 100 });
     } else {
@@ -449,6 +588,10 @@ export class ModelLibrary {
 
   private advanceJob(): void {
     const job = this.queue[0]!;
+    if (!this.has(job.key)) {
+      this.queue.shift();
+      return;
+    }
     if (!job.steps) {
       const fullPos = this.get(job.key).getAttribute('position').array as Float32Array;
       if (job.farCell > 0) {
@@ -467,6 +610,7 @@ export class ModelLibrary {
   }
 
   private work = (): void => {
+    this.workScheduled = false;
     const until = performance.now() + SLICE_MS;
     while (this.queue.length > 0 && performance.now() < until) {
       this.advanceJob();
@@ -477,6 +621,7 @@ export class ModelLibrary {
   /** Runs any remaining background lightening jobs to completion now. Used by deterministic checks. */
   finishLightening(): void {
     while (this.queue.length > 0) this.advanceJob();
+    this.workScheduled = false;
   }
 
   /** True while models are still being made lighter. */
@@ -486,10 +631,11 @@ export class ModelLibrary {
 
   /** Triangles of a model: whole, as the screen draws it, and zoomed far out. */
   triangles(key: string): { full: number; screen: number; far: number } {
+    const countOf = (g: THREE.BufferGeometry): number => (g.index ? g.index.count : g.getAttribute('position').count) / 3;
     return {
-      full: this.get(key).getAttribute('position').count / 3,
-      screen: this.screen(key).getAttribute('position').count / 3,
-      far: (this.handFar(key) ?? this.far(key)).getAttribute('position').count / 3,
+      full: countOf(this.get(key)),
+      screen: countOf(this.screen(key)),
+      far: countOf(this.handFar(key) ?? this.far(key)),
     };
   }
 
@@ -547,10 +693,10 @@ export class ModelLibrary {
       const parts = this.parts.get(key);
       if (!parts) continue;
       const base = this.bases.get(key) ?? this.get(key);
-      this.bases.set(key, base);
       // Idle parts go last so the chunk draw can share the assembled buffers.
       parts.sort((a, b) => Number(a.idle) - Number(b.idle));
-      let count = base.getAttribute('position').count;
+      const baseVerts = drawnVerts(base);
+      let count = baseVerts;
       const entries: { geometry: THREE.BufferGeometry; offset: [number, number, number] }[] = [];
       for (const part of parts) {
         const g = this.get(part.key);
@@ -561,16 +707,141 @@ export class ModelLibrary {
       const full = mergeWithOffsets(base, entries);
       full.computeBoundingBox();
       full.computeBoundingSphere();
+      const prevFull = this.geometries.get(key);
       this.geometries.set(key, full);
+      // Share `full`'s buffers for `bases` via drawRange instead of keeping a duplicate copy.
+      const baseView = new THREE.BufferGeometry();
+      for (const name of ['position', 'normal', 'color']) baseView.setAttribute(name, full.getAttribute(name));
+      baseView.setDrawRange(0, baseVerts);
+      if (base.boundingBox) baseView.boundingBox = base.boundingBox.clone();
+      if (base.boundingSphere) baseView.boundingSphere = base.boundingSphere.clone();
+      this.bases.set(key, baseView);
+      if (base !== full) base.dispose();
+      if (prevFull && prevFull !== base && prevFull !== full) prevFull.dispose();
+      const prevStill = this.still.get(key);
       if (count < full.getAttribute('position').count) {
         const still = new THREE.BufferGeometry();
         for (const name of ['position', 'normal', 'color']) still.setAttribute(name, full.getAttribute(name));
         still.setDrawRange(0, count);
         this.still.set(key, still);
+        prevStill?.dispose();
+      } else if (prevStill) {
+        prevStill.dispose();
+        this.still.delete(key);
       }
     }
     this.resolvedCache.clear();
     if (models.length > 0) this.version++;
+  }
+
+  private prunedLandmarks = false;
+
+  /** Disposes every geometry and metadata entry stored for `key`. */
+  private dropKey(key: string): void {
+    const full = this.geometries.get(key);
+    const detachShared = (g: THREE.BufferGeometry | undefined): void => {
+      if (!g) return;
+      if (full) {
+        for (const name of ['position', 'normal', 'color']) {
+          if (g.getAttribute(name) === full.getAttribute(name)) g.deleteAttribute(name);
+        }
+      }
+      g.dispose();
+    };
+    detachShared(this.bases.get(key));
+    this.bases.delete(key);
+    detachShared(this.still.get(key));
+    this.still.delete(key);
+    detachShared(this.screens.get(key));
+    this.screens.delete(key);
+    this.nearStretches.delete(key);
+    this.stillStretches.delete(key);
+    detachShared(this.fars.get(key));
+    this.fars.delete(key);
+    full?.dispose();
+    this.geometries.delete(key);
+    this.parts.delete(key);
+    this.placeholders.delete(key);
+    this.lightenedKeys.delete(key);
+  }
+
+  /** All loaded non-placeholder model keys belonging to `age` (1..LAST_AGE). */
+  keysForAge(age: number): string[] {
+    const out: string[] = [];
+    for (const key of this.geometries.keys()) {
+      if (packAgeOf(key) === age && !this.placeholders.has(key)) out.push(key);
+    }
+    return out;
+  }
+
+  /**
+   * Releases loaded age packs not in `keep`, freeing both JS and GPU geometry
+   * buffers. Any key asked for again later falls back to a loaded look and
+   * triggers `ensureAge` automatically. Returns the keys released.
+   */
+  releaseAges(keep: ReadonlySet<number>): string[] {
+    const drop = new Set<number>();
+    for (const id of this.loadedAges) {
+      if (typeof id === 'number' && !keep.has(id) && !this.inflightAges.has(id)) drop.add(id);
+    }
+    if (drop.size === 0) return [];
+    const keys = new Set<string>();
+    for (const map of [this.geometries, this.bases, this.still, this.screens, this.fars]) {
+      for (const key of map.keys()) {
+        if (drop.has(packAgeOf(key))) keys.add(key);
+      }
+    }
+    for (const key of this.parts.keys()) {
+      if (drop.has(packAgeOf(key))) keys.add(key);
+    }
+    if (this.queue.length > 0) {
+      this.queue = this.queue.filter((job) => !keys.has(job.key));
+    }
+    for (const key of keys) this.dropKey(key);
+    for (const age of drop) {
+      this.loadedAges.delete(age);
+      this.retryAttempts.delete(age);
+      this.offlinePending.delete(age);
+      this.exhaustedAges.delete(age);
+      const timer = this.retryTimers.get(age);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        this.retryTimers.delete(age);
+      }
+    }
+    this.resolvedCache.clear();
+    return [...keys];
+  }
+
+  /**
+   * Releases landmark models from steps earlier than each landmark's current
+   * step (`keepSteps`), since restored landmarks never move backwards.
+   */
+  releaseLandmarkSteps(keepSteps: ReadonlyMap<string, number>): number {
+    if (!this.loadedAges.has('landmarks') || keepSteps.size === 0) return 0;
+    const drop: string[] = [];
+    for (const key of this.geometries.keys()) {
+      if (!isLandmarkModel(key)) continue;
+      const m = /^(.+)_([0-3])(?:_far|__.+)?$/.exec(key);
+      if (!m) continue;
+      const minStep = keepSteps.get(m[1]!);
+      if (minStep !== undefined && Number(m[2]) < minStep) drop.push(key);
+    }
+    for (const key of drop) this.dropKey(key);
+    if (drop.length > 0) {
+      this.prunedLandmarks = true;
+      this.resolvedCache.clear();
+    }
+    return drop.length;
+  }
+
+  /** Reloads the landmarks pack after earlier steps were released (e.g. loading an older save). */
+  reloadLandmarks(): Promise<boolean> {
+    if (this.prunedLandmarks) {
+      this.prunedLandmarks = false;
+      this.loadedAges.delete('landmarks');
+    }
+    return this.ensureLandmarks();
   }
 
   private offlinePending = new Set<PackId>();

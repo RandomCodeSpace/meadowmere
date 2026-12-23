@@ -14,6 +14,18 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-23i',
+    date: '23 December',
+    items: [
+      'Ripe wheat is lemon yellow over a green foot now, so you no longer take a field for a straw roof.',
+      'A big fish stands over the fishing dock, docks, boathouses and mills have windows on every side, and the cow pen, stonecutter’s yard and forager’s hut are easier to know.',
+      'A new age begins smoothly without a pause, and a grown city uses much less memory and runs faster on a phone.',
+      'The hand saves the coins for land when that is your goal, puts your first market where the homes can reach it, and keeps your village in view.',
+      'Tap a pale crate to see why nothing can come yet, and Wood or Stone at the top to see what makes it.',
+      'Bubbles and signs never lie on the words of your goal.',
+    ],
+  },
+  {
     id: '2026-12-23h',
     date: '23 December',
     items: [

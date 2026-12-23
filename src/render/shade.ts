@@ -15,5 +15,7 @@ export function shadeMaterial(opacity: number): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({ color: 0x1d2a12, map: white, transparent: true, opacity, depthWrite: false });
 }
 
-/** The disc itself, one tile wide, flat on the ground. */
-export const shadeDisc = (): THREE.BufferGeometry => new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2);
+let disc: THREE.BufferGeometry | null = null;
+
+/** The disc itself, one tile wide, flat on the ground: one for all who draw it. */
+export const shadeDisc = (): THREE.BufferGeometry => (disc ??= new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2));
