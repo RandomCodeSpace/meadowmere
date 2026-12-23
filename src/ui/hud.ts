@@ -5,6 +5,7 @@
 
 import type { Cloud, Earlier } from '../cloud/sync';
 import { emblem, icon } from '../icons';
+import type { Verdict } from '../phone-check';
 import {
   BUILDINGS, TECHS, ERAS, NEED_INFO, isKind, FESTIVALS, type BuildingKind, type CropKind, type NeedKind, type Season, type Stored,
   type TechKind, type FestivalKind,
@@ -30,6 +31,7 @@ import { MoodView } from './mood';
 import { MerchantView, OrdersView, type StallHost, type StallId } from './orders';
 import { Panel, type PanelView } from './panel';
 import { orderSource, removalDetails, roomHelp } from './play';
+import { PhoneCheckView } from './phonecheck';
 import { RESOURCES, partsBack, ruleName, shownAs, stuck, type Resource } from './resources';
 import { QuietStart } from './quiet';
 import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
@@ -71,6 +73,7 @@ export interface HudHandlers {
   speed(value: number): void;
   /** Turns the 500-walker performance test on or off. */
   stress(on: boolean): void;
+  phoneCheck(): void;
   /** Encodes the current village into a hand-carried backup code. */
   backup(): Promise<string>;
   /** Validates and decodes a pasted backup code without changing the village. */
@@ -189,6 +192,7 @@ export class Hud {
         this.settingsHost.stress = on;
         handlers.stress(on);
       },
+      phoneCheck: () => handlers.phoneCheck(),
       backup: () => handlers.backup(),
       inspectBackup: (code) => handlers.inspectBackup(code),
       restore: (state) => handlers.restore(state),
@@ -701,6 +705,11 @@ export class Hud {
   /** The cloud has something new to say: an open Settings strip shows it. */
   refreshCloud(): void {
     if (this.panel.view?.id === 'settings' && this.state) this.panel.update(this.state);
+  }
+
+  /** The end of a phone check: how it went, frames a second, and the report to copy. */
+  showCheck(verdict: Verdict, fps: number, text: string): void {
+    this.open(new PhoneCheckView(verdict, fps, text, (words, kind) => this.toast(words, kind)));
   }
 
   cloudChoice(local: SaveData, remote?: SaveData): void {

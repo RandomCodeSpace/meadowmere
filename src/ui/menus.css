@@ -1059,6 +1059,11 @@
 
 #age-line.show { opacity: 1; transform: translate(-50%, 0); }
 
+/* ---- The phone check: one line over the buttons, and a tap anywhere ends it (src/ui/phonecheck.ts) -------- */
+
+#phone-check { position: absolute; inset: 0; z-index: 40; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; }
+#phone-check span { position: absolute; left: 0; right: 0; bottom: calc(var(--safe-bottom) + 72 * var(--u)); text-align: center; }
+
 @keyframes era-in {
   from { opacity: 0; transform: translate(-50%, -30%) scale(0.6); }
   to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
