@@ -1642,9 +1642,9 @@ export class Guide {
     const qHidden = !this.questEl || this.questEl.hidden;
     const pHidden = !this.panelEl || this.panelEl.hidden;
     const palHidden = !this.paletteEl || this.paletteEl.hidden;
-    // The goal's length too: a longer goal is a wider banner.
+    // The goal's length too: a longer goal is a wider banner. And where its words stand (`goal-under`, `narrow`).
     const goal = qHidden || !this.questEl ? 0 : this.questEl.textContent?.length ?? 0;
-    const baseKey = `${stage.width}|${stage.height}|${qHidden ? 1 : 0}|${pHidden ? 1 : 0}|${palHidden ? 1 : 0}|${goal}`;
+    const baseKey = `${stage.width}|${stage.height}|${qHidden ? 1 : 0}|${pHidden ? 1 : 0}|${palHidden ? 1 : 0}|${goal}|${this.ui.className}`;
     const now = performance.now();
     // Skip redundant layout reads between steady ticks while still catching late safe-area shifts promptly.
     if (baseKey === this.chromeBaseKey && now - this.lastSafeCheck < 350) return false;
@@ -1704,7 +1704,9 @@ export class Guide {
     this.ringH = Math.round(r.height + 8);
     const cy = r.top + r.height / 2;
     const group = target.closest('#palette, #toolbar, #places, #panel, #top, #progress') ?? target;
-    const g = group === target ? r : (group.matches('.strip') && stripBox(group)) || stage.rect(group.getBoundingClientRect());
+    // What belongs to it can stand outside its own box: pictures over a strip, and the goal's words under the flag.
+    const all = group === this.progressEl ? progressBox() : group.matches('.strip') ? stripBox(group) : null;
+    const g = group === target ? r : all ?? stage.rect(group.getBoundingClientRect());
     if (g.top + g.height / 2 < stage.height / 2) {
       this.side = 'down';
       this.reach = Math.round(g.bottom - cy + 4);
