@@ -14,6 +14,15 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-23l',
+    date: '23 December',
+    items: [
+      'While you save for your first town hall, what you do all the time pays too: wishes, harvests and animals bring small rewards.',
+      'After the first town hall the hand goes on with you: a better cottage, a stone yard, a better lodge for more wood, and then the school.',
+      'Level 5 comes sooner.',
+    ],
+  },
+  {
     id: '2026-12-23k',
     date: '23 December',
     items: [

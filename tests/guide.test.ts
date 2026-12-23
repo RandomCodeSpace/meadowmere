@@ -372,10 +372,10 @@ describe('the hand leads to the end of what can be done', () => {
   it('asks for one better cottage, not for a second while the first is being improved', () => {
     const { state, home } = village();
     place(state, 'cottage', -6, 0);
-    state.quest = QUESTS.findIndex((q) => q.id === 'upgrade');
+    state.quest = QUESTS.findIndex((q) => q.id === 'home2');
     Object.assign(state, { coins: 5000, wood: 100, stone: 100, level: 10, era: 1 });
     const step = guideStep(state, none);
-    expect(step).toMatchObject({ kind: 'tile', text: 'Tap the cottage' });
+    expect(step).toMatchObject({ kind: 'tile', text: 'Improve the Cottage' });
     expect(upgradeBuilding(state, home.id)).not.toBeNull();
     expect(guideStep(state, none)).toBeNull();
   });
@@ -420,7 +420,7 @@ describe('the hand leads to the end of what can be done', () => {
     state.rev++;
     refreshCapacity(state);
     Object.assign(state, { coins: 100_000, food: 500, wood: 100, stone: 100, level: 10, housing: 4, population: 4 });
-    state.quest = state.goalUp = QUESTS.findIndex((q) => q.id === 'pop24');
+    state.quest = state.goalUp = QUESTS.findIndex((q) => q.id === 'pop32');
     expect(guideStep(state, none)).toMatchObject({ kind: 'tool', building: 'cottage' });
     // As many homes as the age allows.
     const more = buildLimit('cottage', 1)! - 1;
@@ -878,12 +878,12 @@ describe('the hand after the first age', () => {
     lodge.batchStart = state.time;
     const id = ask(state, 'wood', 5);
     state.wood = wood - 1;
-    expect(handStep(state, none)).toBeNull();
+    expect(handStep(state, none)).not.toMatchObject({ tool: 'orders' });
     // The one the player asked to be shown can be given all the same.
     expect(handStep(state, { ...none, wish: id })).toMatchObject({ tool: 'orders' });
     // Enough for the school: the goal first, then the wish.
     state.wood = wood + 5;
-    expect(handStep(state, none)).toMatchObject({ text: 'Improve the school' });
+    expect(handStep(state, none)).toMatchObject({ text: 'Improve the School' });
     state.quest = QUESTS.findIndex((q) => q.id === 'caravan1');
     expect(handStep(state, none)).toMatchObject({ tool: 'orders' });
   });

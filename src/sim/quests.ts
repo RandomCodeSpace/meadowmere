@@ -1,7 +1,7 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
-import { BASE_KIND, BUILDINGS, CROPS, ERAS, GOAL_WAIT_MINUTES, GREAT_WORKS, GREAT_WORK_STEPS, GROUPS, GROUP_INFO, LANDMARK_KINDS, OLD_GOALS, PLOT_COUNT, REGION_INFO, SEASON_DAYS, STARS, isKind, type BuildingKind, type GreatWorkKind, type Group, type Region, type StarDef, type TechKind, TECH_ORDER } from './defs';
-import { LAST_ERA, atLeast, upkeepGroup, leftBehind } from './eras';
+import { BASE_KIND, BUILDINGS, CROPS, ERAS, GOAL_WAIT_MINUTES, GREAT_WORKS, GREAT_WORK_STEPS, GROUPS, GROUP_INFO, LANDMARK_KINDS, LEVEL_OF, OLD_GOALS, PLOT_COUNT, REGION_INFO, SEASON_DAYS, STARS, isKind, type BuildingKind, type GreatWorkKind, type Group, type Region, type StarDef, type TechKind, TECH_ORDER } from './defs';
+import { LAST_ERA, upkeepGroup, leftBehind } from './eras';
 import { handsFamily, handsOn } from './hands';
 import { workError, workStep } from './greatworks';
 import { FINISHED, landmarkError, landmarkStep, nextLandmark, restored } from './landmarks';
@@ -21,6 +21,8 @@ export interface Quest {
   wood?: number;
   /** The building the goal asks for, when it asks for one built. */
   building?: BuildingKind;
+  /** The building the goal asks to improve once, by the first kind of its family. */
+  improve?: BuildingKind;
   /** For a goal of reaching an era: which (see `eraGoal`). */
   era?: number;
   /** For a goal of bringing a group of buildings up to date before the hall is raised: which. */
@@ -44,6 +46,12 @@ export interface Quest {
 /** Buildings of `kind`, counting any improved since (a covered market is still a market). */
 function count(state: GameState, kind: BuildingKind): number {
   return buildingIndex(state).baseCounts[BASE_KIND[kind]] ?? 0;
+}
+
+/** 1 when a building of `kind` has been improved, 0 when none has. */
+function improved(state: GameState, kind: BuildingKind): number {
+  for (const b of state.buildings) if (isKind(b.kind, kind) && LEVEL_OF[b.kind] > 1) return 1;
+  return 0;
 }
 
 /** Homes of any size. */
@@ -183,6 +191,14 @@ function starGoal({ id, text, ask, need, reward }: StarDef): Quest {
   };
 }
 
+/**
+ * What a player does all the time, paid for now and then while they save for something. It never comes up, so the goal they
+ * save for stays in sight: this pays as a surprise.
+ */
+function byAndBy(id: string, text: string, reward: number, need: number, have: (state: GameState) => number): Quest {
+  return { id, text, reward, waits: () => true, progress: (s) => [Math.min(have(s), need), need] };
+}
+
 export const QUESTS: Quest[] = [
   { id: 'cottage', building: 'cottage', text: 'Build a cottage', reward: 40, progress: (s) => [Math.min(homes(s), 1), 1] },
   { id: 'well', building: 'well', text: 'Dig a well nearby', reward: 40, progress: (s) => [count(s, 'well'), 1] },
@@ -218,23 +234,30 @@ export const QUESTS: Quest[] = [
   { id: 'research1', text: 'Research something at the school', reward: 240, wood: 12, progress: (s) => [Math.min(s.known.size, 1), 1] },
   { id: 'barn', building: 'barn', text: 'Build a barn', reward: 200, stays: true, progress: (s) => [count(s, 'barn'), 1] },
   { id: 'orders10', text: 'Grant 10 wishes', reward: 250, waits: (s) => s.stats.filled < 7, progress: (s) => [Math.min(s.stats.filled, 10), 10] },
-  // The Village opens the first improvements: until then the goals after it come up.
-  { id: 'upgrade', text: 'Upgrade a cottage', reward: 250, waits: (s) => s.era < 1 || s.wood < BUILDINGS.cottage_2.improve!.wood, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
+  // The coins for the first hall and the better school take a while to come in: no more than about seven minutes without a reward.
+  byAndBy('orders15', 'Grant 15 wishes', 50, 15, (s) => s.stats.filled),
+  byAndBy('harvest100', 'Harvest 100 crops', 100, 100, (s) => s.stats.harvested),
+  byAndBy('collect30', 'Collect from your animals 30 times', 75, 30, (s) => s.stats.collected),
+  byAndBy('orders25', 'Grant 25 wishes', 75, 25, (s) => s.stats.filled),
+  byAndBy('collect40', 'Collect from your animals 40 times', 75, 40, (s) => s.stats.collected),
+  byAndBy('collect60', 'Collect from your animals 60 times', 75, 60, (s) => s.stats.collected),
   ...readyGoals(0),
   eraGoal('village', 1, 400),
+  // And now? One thing after another that a new village can do at once, cheap and dear in turn. The lodge early: a young village is short of wood.
+  { id: 'home2', improve: 'cottage', text: 'Improve a cottage', reward: 250, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
   landmarkGoal(1, 300),
   { id: 'stoneyard', building: 'stonecutter_yard', text: 'Build a stone yard', reward: 150, progress: (s) => [count(s, 'stonecutter_yard'), 1] },
+  { id: 'lodge2', improve: 'woodcutter_lodge', text: "Improve the woodcutter's lodge", reward: 150, progress: (s) => [improved(s, 'woodcutter_lodge'), 1] },
   { id: 'canal', building: 'canal', text: 'Mark a canal tile beside water', reward: 160, progress: (s) => [Math.min(filledCanalCount(s), 1), 1] },
-  { id: 'pop24', text: 'Grow to 24 villagers', reward: 350, progress: (s) => [Math.min(s.population, 24), 24] },
+  { id: 'pop32', text: 'Grow to 32 villagers', reward: 150, progress: (s) => [Math.min(s.population, 32), 32] },
   // First thing in a village, as soon as it is nearly paid for: its skills take a while to find out, and later goals ask for one of them.
-  { id: 'school', text: 'Improve the school', reward: 400, waits: schoolFarOff, progress: (s) => [buildingIndex(s).schools.some((b) => atLeast(b.kind, 'school_2')) ? 1 : 0, 1] },
+  { id: 'school', improve: 'school', text: 'Improve the school', reward: 400, waits: schoolFarOff, progress: (s) => [improved(s, 'school'), 1] },
   { id: 'windmill', building: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
   { id: 'sawmill', building: 'sawmill', text: 'Build a sawmill', reward: 200, progress: (s) => [count(s, 'sawmill'), 1] },
   { id: 'workshop', building: 'workshop', text: 'Build a workshop', reward: 200, progress: (s) => [count(s, 'workshop'), 1] },
   { id: 'duckhouse', building: 'duck_house', text: 'Build a duck house by the water', reward: 200, progress: (s) => [count(s, 'duck_house'), 1] },
   // What the school teaches, put to use: a field that sows itself, then pens that are collected without a tap.
   { id: 'assign', tech: 'seed_drill', text: 'Assign a crop to a field', reward: 300, progress: (s) => [Math.min(assigned(s), 1), 1] },
-  { id: 'harvest60', text: 'Harvest 60 crops', reward: 400, progress: (s) => [Math.min(s.stats.harvested, 60), 60] },
   // The seasons, once the player has seen one turn into the next: each crop thrives in its own (see CROP_SEASONS).
   { id: 'harvest_season10', text: 'Harvest 10 crops grown in their season', reward: 400, waits: (s) => dayCount(s) < SEASON_DAYS, progress: (s) => [Math.min(s.stats.seasonal, 10), 10] },
   { id: 'land8', text: 'Own 8 plots of land', reward: 500, progress: (s) => [Math.min(plotsOwned(s), 8), 8] },
@@ -364,7 +387,7 @@ export function questFromSave(
   if (typeof position !== 'number' || !Number.isFinite(position) || position <= 0) return 0;
   const known = stats?.collected !== undefined ? WITH_ANIMALS : stats?.upgraded !== undefined ? WITH_UPGRADES : ORIGINAL;
   const goal = known[Math.floor(position)];
-  if (goal !== undefined) return Math.max(0, indexOf(goal));
+  if (goal !== undefined) return Math.max(0, indexOf(OLD_GOALS[goal] ?? goal));
   return afterFinished(known);
 }
 

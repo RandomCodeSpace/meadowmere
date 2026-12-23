@@ -1221,7 +1221,11 @@ export const OLD_LEVELS: Readonly<Partial<Record<BuildingKind, readonly number[]
 /** The last age there was then. */
 export const OLD_AGES = 5;
 /** Goals that are gone, and the one that comes in their place. */
-export const OLD_GOALS: Readonly<Record<string, string>> = { ready_homes_0: 'village', ready_farm_0: 'village', ready_services_0: 'village' };
+export const OLD_GOALS: Readonly<Record<string, string>> = {
+  ready_homes_0: 'village', ready_farm_0: 'village', ready_services_0: 'village',
+  // The first improvement was asked for before the first hall, and waited there.
+  upgrade: 'orders15', pop24: 'pop32', harvest60: 'harvest_season10',
+};
 /** The honey a hive was making. */
 export const OLD_HIVE_COINS = 44;
 /** The market cart, a perk that was bought. */
@@ -1506,7 +1510,7 @@ export const SHIP_FIND_REACH = 1.5;
 export const MAX_LEVEL = 50;
 /** XP needed to reach each level; index 0 is level 1. From level 11 on, each level needs a thousand more than the one before. */
 export const LEVEL_XP: readonly number[] = ((): number[] => {
-  const xp = [0, 40, 150, 450, 1100, 2400, 4500, 7500, 12000, 18000];
+  const xp = [0, 40, 150, 450, 800, 2400, 4500, 7500, 12000, 18000];
   for (let more = 6000; xp.length < MAX_LEVEL; more += 1000) xp.push(xp[xp.length - 1]! + more);
   return xp;
 })();
