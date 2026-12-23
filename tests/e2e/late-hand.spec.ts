@@ -48,10 +48,15 @@ test('in a late Sky City the hand leads to all three Great Works and never goes 
   test.skip(testInfo.project.name === 'iphone-webkit', 'runs once in landscape');
   await page.addInitScript(({ key, save }) => {
     localStorage.setItem(key, JSON.stringify(save));
-    // A large city takes its time to draw here, and this is not about the picture.
+    // Its first picture comes sooner without these.
     localStorage.setItem('meadowmere.settings.v1', JSON.stringify({ shadows: false, sharpness: 'saver', weatherFx: false, sound: false }));
   }, { key: SAVE_KEY, save: save as unknown });
   await openGame(page);
+  // From here on nothing is painted: the camera, the hand and the taps work as ever, and a large city is slow to paint here.
+  await page.evaluate(() => {
+    const { renderer } = (window as unknown as { meadowmere: { renderer: { renderer: { render: unknown } } } }).meadowmere;
+    renderer.renderer.render = (_: unknown, camera: { updateMatrixWorld(): void }) => camera.updateMatrixWorld();
+  });
   /** Shown since the last thing done. */
   const shown = new Set<string>();
   const trail: string[] = [];
