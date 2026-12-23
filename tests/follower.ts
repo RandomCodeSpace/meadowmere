@@ -14,9 +14,10 @@ import { bringTo, siteOf, siteOfGoal, takerOf } from '../src/sim/sites';
 import {
   buyPlot, collectProduce, cropStage, harvestCrop, markCanal, placeBuilding, placementError, plantCrop, produceReady, removeBuilding, upgradeBuilding, waitsForRoom, type GameState,
 } from '../src/sim/state';
+import { fieldTaken } from '../src/sim/stroke';
 import { caravanHere, fillOrder, swapWithMerchant } from '../src/sim/trade';
 import { catchFish, fishNear } from '../src/sim/water';
-import { handStep, type GuideContext, type GuideStep } from '../src/ui/guide';
+import { handStep, siteFor, type GuideContext, type GuideStep } from '../src/ui/guide';
 
 /** Seconds between two taps of somebody who reads along. */
 const TAP_SECONDS = 2.5;
@@ -29,7 +30,7 @@ export interface Follower {
 
 export const follower = (state: GameState): Follower => ({ state, ctx: { tool: { type: 'none' }, selected: null, sheet: null, plot: null }, nextTap: 0 });
 
-/** The free place for a building nearest to where the guide puts it. */
+/** The free ground for a building nearest to where the guide wants it. */
 function freePlace(state: GameState, kind: BuildingKind, near: { x: number; y: number }): { x: number; y: number } | null {
   const { w, h } = BUILDINGS[kind];
   let best: { x: number; y: number } | null = null;
@@ -54,6 +55,14 @@ export function bringLoad(state: GameState, what: GuideStep & { kind: 'sheet' })
 
 /** Does what the guide points at. */
 export function tap(p: Pick<Follower, 'state' | 'ctx'>, s: GuideStep): void {
+  const { state } = p;
+  const fields = state.stats.harvested + state.stats.planted;
+  act(p, s);
+  // As the game counts them: this player takes every field with a tap of its own.
+  if (state.stats.harvested + state.stats.planted > fields) fieldTaken(state, 0);
+}
+
+function act(p: Pick<Follower, 'state' | 'ctx'>, s: GuideStep): void {
   const { state, ctx } = p;
   switch (s.kind) {
     case 'tool':
@@ -66,7 +75,8 @@ export function tap(p: Pick<Follower, 'state' | 'ctx'>, s: GuideStep): void {
     case 'card': ctx.tool = { type: 'build', kind: s.building }; break;
     case 'seed': ctx.tool = { type: 'seed', crop: s.crop }; break;
     case 'place': {
-      const at = freePlace(state, s.building, s.near);
+      // Where the hand itself puts it (`siteFor`); the nearest free ground when it knows none.
+      const at = siteFor(state, s) ?? freePlace(state, s.building, s.near);
       if (!at) break;
       if (s.building === 'canal') markCanal(state, at.x, at.y);
       else placeBuilding(state, s.building, at.x, at.y);

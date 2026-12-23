@@ -1204,16 +1204,23 @@ type PlaceStep = Extract<GuideStep, { kind: 'place' }>;
  * The free ground nearest to where a building belongs (tile of its corner)
  * that is `good`, with a tile of room around it where there is any. Shores and
  * regions leave less choice, and something pretty may stand right by a door.
+ * A field goes right beside another: one stroke of the finger takes a row of
+ * them (see src/sim/stroke.ts), and scattered over the village it takes none.
  */
 export function siteFor(state: GameState, { building: kind, near, reach = Infinity }: PlaceStep, good: (x: number, y: number) => boolean = () => true): { x: number; y: number } | null {
   const def = BUILDINGS[kind];
   const cx = Math.round(near.x - def.w / 2);
   const cy = Math.round(near.y - def.h / 2);
   const close = !!def.region || !!def.beside || !!def.onWater || kind === 'canal' || isDecoration(kind);
+  const isField = (b: Building | null): boolean => !!b && isKind(b.kind, 'field');
+  const inRow = (x: number, y: number): boolean => [[-2, 0], [2, 0], [0, -2], [0, 2]].some(([dx, dy]) => {
+    const b = buildingAt(state, x + dx!, y + dy!);
+    return isField(b) && b!.x === x + dx! && b!.y === y + dy!;
+  });
   // Rather among the houses than nowhere.
-  return search(close) ?? (close ? null : search(true));
+  return (isKind(kind, 'field') ? search(false, true) : null) ?? search(close) ?? (close ? null : search(true));
 
-  function search(close: boolean): { x: number; y: number } | null {
+  function search(close: boolean, row = false): { x: number; y: number } | null {
     for (let r = 0; r <= 12; r++) {
       for (let y = cy - r; y <= cy + r; y++) {
         for (let x = cx - r; x <= cx + r; x++) {
@@ -1221,9 +1228,12 @@ export function siteFor(state: GameState, { building: kind, near, reach = Infini
           if (Math.hypot(x + def.w / 2 - near.x, y + def.h / 2 - near.y) > reach) continue;
           let clear = true;
           for (let ty = y - 1; ty <= y + def.h && clear && !close; ty++) {
-            for (let tx = x - 1; tx <= x + def.w && clear; tx++) if (buildingAt(state, tx, ty)) clear = false;
+            for (let tx = x - 1; tx <= x + def.w && clear; tx++) {
+              const by = buildingAt(state, tx, ty);
+              if (by && !(row && isField(by))) clear = false;
+            }
           }
-          if (!clear || (kind === 'canal' && !hasAdjacentWater(state, x, y)) || !good(x, y)) continue;
+          if (!clear || (row && !inRow(x, y)) || (kind === 'canal' && !hasAdjacentWater(state, x, y)) || !good(x, y)) continue;
           return { x, y };
         }
       }

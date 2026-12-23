@@ -3,8 +3,11 @@
 import { expect, it } from 'vitest';
 import { CROPS } from '../src/sim/defs';
 import { deserialize, serialize } from '../src/sim/save';
-import { TOWNHALL_X, TOWNHALL_Y, emptyState, insertBuilding, refreshCapacity, type Building, type GameState } from '../src/sim/state';
-import { STROKE_TAPS, fieldTaken, strokeShown, strokeToShow } from '../src/sim/stroke';
+import { TOWNHALL_X, TOWNHALL_Y, emptyState, insertBuilding, newGame, refreshCapacity, type Building, type GameState } from '../src/sim/state';
+import { STROKE_LEAST, STROKE_TAPS, fieldTaken, strokeShown, strokeToShow } from '../src/sim/stroke';
+import { handStep } from '../src/ui/guide';
+import { follower, putAway, tap } from './follower';
+import { pass } from './helpers';
 
 /** A village with fields at these places, [column, row] of fields side by side, all ripe. */
 function village(places: [number, number][], ripe = true): { state: GameState; fields: Building[] } {
@@ -45,6 +48,17 @@ it('needs three that touch, and goes round a corner', () => {
   expect(new Set(long.fields.map((f) => f.y)).size).toBe(1);
 });
 
+it('goes over a tile of open ground between two fields, but not over more', () => {
+  const at = (gap: number): GameState => {
+    const { state, fields } = village([[0, 0]]);
+    for (const i of [1, 2]) insertBuilding(state, 'field', fields[0]!.x + i * (2 + gap), fields[0]!.y).crop = { kind: 'wheat', plantedAt: 0 };
+    refreshCapacity(state);
+    return state;
+  };
+  expect(strokeToShow(at(1), null)!.fields).toHaveLength(3);
+  expect(strokeToShow(at(2), null)).toBeNull();
+});
+
 it('sows with seeds in hand, when the coins do for all of them', () => {
   const { state } = village(ROW, false);
   expect(strokeToShow(state, null)).toBeNull();
@@ -72,4 +86,25 @@ it('is shown once, never to a player who slides already, and a save remembers th
   const other = village(ROW).state;
   fieldTaken(other, 1);
   expect(strokeToShow(other, null)).toBeNull();
+});
+
+// The real rules, and fields where the hand puts them: scattered over the village, no three ever lay side by side.
+it.each([101, 202, 303])('comes within ten minutes to a new player who follows the hand, quick or very slow (village %i)', (seed) => {
+  for (const pace of [2.5, 10]) {
+    const p = follower(newGame(seed));
+    const { state, ctx } = p;
+    let lesson = null;
+    for (let next = 0; !lesson && state.time < 600;) {
+      const free = !ctx.sheet && !ctx.selected && !ctx.label && (ctx.plot ?? null) === null && ctx.tool.type !== 'build';
+      lesson = free ? strokeToShow(state, ctx.tool.type === 'seed' ? ctx.tool.crop : null) : null;
+      if (state.time >= next) {
+        next = state.time + pace;
+        const s = handStep(state, ctx);
+        if (s) tap(p, s);
+        else putAway(ctx);
+      }
+      pass(state, 1);
+    }
+    expect(lesson?.fields.length, `a tap every ${pace} seconds`).toBeGreaterThanOrEqual(STROKE_LEAST);
+  }
 });

@@ -127,6 +127,7 @@ it once fell silent. So a step is only given when the one after it exists too (`
   nine tenths on. What the goal is saving for stays, and so does the villagers' food for five minutes.
 - With a Great Work in hand the camera goes to the free ground nearest to the hall, green tiles show where it fits, and the
   hand points at one (`roomForWork`). The Wind Garden has a ring on the water until its first step stands: a tap there opens it.
+- A new field goes right beside another (`siteFor`), so that one stroke of the finger takes them all. Everything else gets a tile of room round it.
 - A market goes where it reaches the homes, by one that wishes for it (`servedHome`). When no more may be built, "Show me"
   leads to moving the one there is. The coins for land stay in the purse while a plot is the goal; fish bring some meanwhile.
 - With something in hand that a villager wishes for by their home, a ring marks the home and green tiles the ground
@@ -148,7 +149,7 @@ at is out of sight, it points at the goal, which leads there, from below all its
 `tests/follow.test.ts` plays a player who does only what the hand says, and `tests/hand-to-town.test.ts` follows it as far as the Town.
 `tests/late-hand.test.ts` follows it in two late cities and, by taps on the screen, `tests/e2e/late-hand.spec.ts` in one of them: between two things done it never points at the same thing twice.
 **The hand teaches the stroke** (`src/ui/slide.ts`; when: `strokeToShow` in `src/sim/stroke.ts`): to a player who taps fields one by one it shows, on three to
-five of them side by side, that one finger drawn over them takes them all. It presses down on the first, slides over the others twice and slowly, and says
+five of them side by side (a tile of open ground between two does not matter), that one finger drawn over them takes them all. It presses down on the first, slides over the others twice and slowly, and says
 "Slide to harvest", or "Slide to sow" with a seed in hand. The words stand still over the fields. It comes 1.5 seconds after the last press, only where all of the
 row is in sight and no strip but Plant is open, ends with any press, and never comes again once the player has done it ("All in one stroke!") or has seen it three times. For less motion it is a
 still picture with an arrow. While it shows, the pointing hand rests.
