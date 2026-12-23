@@ -7,7 +7,7 @@ import { FINISHED } from '../src/sim/landmarks';
 import { QUESTS, currentQuest, isEraGoal } from '../src/sim/quests';
 import { deserialize, serialize } from '../src/sim/save';
 import { recompute, stepEconomy } from '../src/sim/sim';
-import { TOWNHALL_X, TOWNHALL_Y, emptyState, finishImprovement, insertBuilding, refreshCapacity, townHall, type GameState } from '../src/sim/state';
+import { TOWNHALL_X, TOWNHALL_Y, emptyState, finishImprovement, insertBuilding, isRingPlot, refreshCapacity, townHall, type GameState } from '../src/sim/state';
 import { put } from './helpers';
 
 const at = (id: string): number => QUESTS.findIndex((q) => q.id === id);
@@ -97,6 +97,9 @@ describe('a goal that waits', () => {
     land8: [1, (s) => { s.owned.fill(1, 0, 8); }],
     fishbook4: [1, (s) => { for (const kind of Object.keys(FISH).slice(0, 4)) (s.waterside.book as Record<string, number>)[kind] = 1; }],
     happy90: [1, (s) => { for (let i = 0; i < 10; i++) Object.assign(put(s, 'cottage'), { residents: 4, happiness: 99 }); s.population = 40; }],
+    wilds: [1, (s) => { s.owned[s.owned.findIndex((_, plot) => isRingPlot(plot))] = 1; }],
+    forager: [1, (s) => { s.owned.fill(1); put(s, 'forager_hut'); }],
+    fishing: [1, (s) => { s.owned.fill(1); put(s, 'fishing_dock'); }],
     landmark3: [2, places(3)],
     landmark5: [3, places(5)],
     work_tower_of_light: [4, works('tower_of_light')],

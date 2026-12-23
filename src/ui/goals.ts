@@ -2,7 +2,7 @@
 // current goal, then what villagers and ships wish for, and the season's festival.
 
 import { icon, iconName, type IconName } from '../icons';
-import { BUILDINGS, FESTIVALS } from '../sim/defs';
+import { BUILDINGS, ERAS, FESTIVALS } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
 import { festivalOf } from '../sim/festivals';
 import { currentQuest, hallOf } from '../sim/quests';
@@ -46,9 +46,11 @@ export function wishesOf(state: GameState, baseUrl: string): Wish[] {
   if (!goal) return asked;
   const { quest, current, target } = goal;
   const site = siteOfGoal(state, quest);
-  const kind = quest.building ?? quest.improve ?? (hallOf(quest) !== undefined ? 'townhall' : null);
+  const hall = hallOf(quest);
+  const kind = quest.building ?? quest.improve;
+  const built = hall !== undefined ? pictureOf(ERAS[hall]!.hall, hall, baseUrl) : kind && BUILDINGS[kind] ? pictureOf(defNow(state, kind).kind, state.era, baseUrl) : icon('goal');
   return [{
-    id: 'goal', picture: site ? sitePicture(site, siteOf(state, site).at, baseUrl) : kind && BUILDINGS[kind] ? pictureOf(defNow(state, kind).kind, state.era, baseUrl) : icon('goal'),
+    id: 'goal', picture: site ? sitePicture(site, siteOf(state, site).at, baseUrl) : built,
     text: quest.text, have: current, need: target, reward: [{ icon: 'coins', text: `+${number(quest.reward)}` }, ...(quest.wood ? [{ icon: iconName(resourceInfo('wood', state.era).emoji), text: `+${quest.wood}` }] : [])],
   }, ...asked];
 }

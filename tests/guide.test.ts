@@ -736,6 +736,11 @@ describe('the guide for what the school teaches', () => {
     school.kind = 'school_2';
     expect(guideStep(state, { ...none, selected: school })).toMatchObject({ kind: 'panel', act: 'research' });
     expect(startResearch(state, 'plough')).toBe(true);
+    // While the school teaches, the goals after it have their turn. With nothing else to do it says what it waits for.
+    expect(currentQuest(state)!.quest.id).not.toBe('assign');
+    const at = QUESTS.findIndex((q) => q.id === 'assign') + 1;
+    state.goalsPaid.push(...QUESTS.slice(at, at + QUESTS.slice(at).findIndex((q) => q.tech)).map((q) => q.id));
+    expect(currentQuest(state)!.quest.id).toBe('assign');
     expect(guideStep(state, { ...none, sheet: 'research' })).toBeNull();
     expect(guideStep(state, none)).toBeNull();
     expect(goalWaiting(state)).toContain('Plough');

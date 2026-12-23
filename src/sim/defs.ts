@@ -1184,7 +1184,7 @@ export const CROPS: Record<CropKind, CropDef> = {
 export const CROP_ORDER: CropKind[] = ['wheat', 'potato', 'corn', 'pumpkin'];
 
 /** What is suggested to a player whose fields stand ripe or empty for so many seconds before they grow again (see seeds.ts), the longest first. */
-export const PATIENT_CROPS: readonly (readonly [seconds: number, crop: CropKind])[] = [[50, 'corn'], [25, 'potato']];
+export const PATIENT_CROPS: readonly (readonly [seconds: number, crop: CropKind])[] = [[50, 'corn'], [35, 'potato']];
 /** How much the last field counts in that time, and the most that one counts for. */
 export const FIELD_REST_SHARE = 0.15;
 export const FIELD_REST_MOST = 240;

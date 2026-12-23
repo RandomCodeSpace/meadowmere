@@ -170,4 +170,13 @@ describe('the goal flag', () => {
       expect(wish!.picture, quest.id).toContain(quest.building || quest.improve || quest.landmark || hallOf(quest) !== undefined ? '<img' : 'class="art"');
     }
   });
+
+  it('shows the hall that is next, not the last one there is', () => {
+    const state = newGame(7);
+    for (const id of ['village', QUESTS.find((q) => q.saves)!.id]) {
+      state.quest = QUESTS.findIndex((q) => q.id === id);
+      expect(currentQuest(state)!.quest.id).toBe(id);
+      expect(wishesOf(state, '/')[0]!.picture).toMatch(/townhall_a2\b/);
+    }
+  });
 });

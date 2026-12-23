@@ -227,7 +227,8 @@ describe('the goals before each hall', () => {
       const ready = QUESTS.map((q, i) => ({ q, i })).filter(({ q }) => q.id.endsWith(`_${era}`) && q.group);
       const open = GROUPS.filter((g) => g === 'research' || KINDS.some((k) => BASE_KIND[k] !== k && (BUILDINGS[k].era ?? 0) === era && upkeepGroup(k) === g));
       expect(ready.map(({ q }) => q.group), ERAS[era]!.name).toEqual(open);
-      for (const { i } of ready) expect(goal - i).toBeLessThanOrEqual(ready.length + 1);
+      // Only the steps on the way to its coins stand between them and the hall.
+      for (const { i } of ready) expect(QUESTS.slice(i, goal).filter((q) => q.saves === undefined).length).toBeLessThanOrEqual(ready.length + 1);
       // Whatever the hall asks to be built has had a goal of its own by then.
       const asked = new Set(QUESTS.slice(0, goal).map((q) => q.building));
       for (const kind of essentials(era + 1)) expect(asked.has(kind), kind).toBe(true);

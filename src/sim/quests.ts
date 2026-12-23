@@ -7,7 +7,7 @@ import { workError, workStep } from './greatworks';
 import { FINISHED, landmarkError, landmarkStep, nextLandmark, restored } from './landmarks';
 import { hands } from './research';
 import { payableWithin } from './resources';
-import { addXp, buildingIndex, defNow, filledCanalCount, improvementCost, landPrice, onWildLand, plotRect, plotsBought, plotsOwned, isStar, refreshBonuses, regionAt, type GameState } from './state';
+import { addXp, buildingIndex, defNow, filledCanalCount, improvementCost, landPrice, onWildLand, plotRect, plotsBought, plotsOwned, isRingPlot, isStar, landError, refreshBonuses, regionAt, ringPlotsBought, ringPriceFor, type GameState } from './state';
 import { fishKindsCaught } from './water';
 import { dayCount } from './weather';
 import { withA } from './words';
@@ -113,6 +113,17 @@ function farOff(state: GameState, kind: BuildingKind): boolean {
 
 /** The same for the next plot of land. */
 const landFarOff = (state: GameState): boolean => !payableWithin(state, { coins: landPrice(state), wood: 0, stone: 0 }, GOAL_WAIT_MINUTES);
+
+/** The same for the first plot of the outer regions, with the plot on the way to it when none lies beside the player's land. */
+function wildsFarOff(state: GameState): boolean {
+  let near = false;
+  for (let plot = 0; plot < PLOT_COUNT && !near; plot++) near = isRingPlot(plot) && [null, 'coins'].includes(landError(state, plot));
+  const coins = ringPriceFor(ringPlotsBought(state)) + (near ? 0 : landPrice(state));
+  return !payableWithin(state, { coins, wood: 0, stone: 0 }, GOAL_WAIT_MINUTES);
+}
+
+/** True until the player has land in any of the outer regions. */
+const noWilds = (state: GameState): boolean => regionsOwned(state).size === 0;
 
 /** So many plots of land, one after another: the goals after it come up while the coins for the next are far off. */
 function landGoal(plots: number, reward: number): Quest {
@@ -295,9 +306,9 @@ export const QUESTS: Quest[] = [
     progress: (s) => [s.population >= 40 ? Math.min(Math.round(s.happiness), 90) : 0, 90],
   },
   // The outer regions, one after another, in the order they unlock.
-  { id: 'wilds', text: 'Buy land in the outer wilds', reward: 800, progress: (s) => [Math.min(regionsOwned(s).size, 1), 1] },
-  { id: 'forager', building: 'forager_hut', text: `Build a forager's hut in the ${REGION_INFO.forest.name}`, reward: 500, progress: (s) => [Math.min(owned(s, 'forager_hut'), 1), 1] },
-  { id: 'fishing', building: 'fishing_dock', text: 'Build a fishing dock by the water', reward: 700, progress: (s) => [Math.min(owned(s, 'fishing_dock'), 1), 1] },
+  { id: 'wilds', text: 'Buy land in the outer wilds', reward: 800, steps: true, waits: wildsFarOff, progress: (s) => [Math.min(regionsOwned(s).size, 1), 1] },
+  { id: 'forager', building: 'forager_hut', text: `Build a forager's hut in the ${REGION_INFO.forest.name}`, reward: 500, waits: noWilds, progress: (s) => [Math.min(owned(s, 'forager_hut'), 1), 1] },
+  { id: 'fishing', building: 'fishing_dock', text: 'Build a fishing dock by the water', reward: 700, waits: noWilds, progress: (s) => [Math.min(owned(s, 'fishing_dock'), 1), 1] },
   ...readyGoals(1),
   eraGoal('town', 2, 800),
   // Bigger works on the water, which open with the town.
