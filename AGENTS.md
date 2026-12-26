@@ -2,7 +2,7 @@
 
 A cozy single-player village and farm builder, played as an installed web app (PWA) on iPhone.
 Real-time 3D with three.js behind a fixed isometric camera. The game runs entirely
-on the device and saves to local storage. An optional passkey protects a cloud copy.
+on the device and saves to local storage. An optional Google sign-in keeps a cloud copy.
 
 ## Commands
 
@@ -23,13 +23,14 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   about 20 seconds. The same build twice gives exactly 0. It writes a page of the differences and ends with code 1 when there are
   any. Run it for every change to `src/render/` that is only meant to be quicker or tidier. It sees neither the interface nor
   what goes wrong only while something moves.
-- GitHub Actions (`.github/workflows/ci.yml`) runs the unit tests and the build on every push. The
+- GitHub Actions (`.github/workflows/ci.yml`) runs the unit tests and the build on every pull request,
+  every merge queue entry and every push to `main`; a push to a branch without a pull request runs nothing. The
   browser tests run on every pull request that is ready and on every merge queue entry, but not on
   drafts (their check is called `quick`), nor on `main` when the queue has tested that very commit.
   So keep unfinished work a draft, and mark it ready once: that starts the full tests. A push to
   `main` that passes is published to GitHub Pages at https://randomcodespace.github.io/meadowmere/.
 - Models: `/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python art/build_buildings.py`
-  (or `art/build_nature.py`). Blender is installed on the MacBook only.
+  (or `art/build_nature.py`). Blender is on the MacBook and on AMIT-PC (there it is not on the PATH).
 - `node tools/assets.mjs <folder>` writes what the build ships from `art/` (the model pack and the
   menu thumbnails) into a folder, to look at them. `pnpm dev` and `pnpm build` do this themselves.
 
@@ -38,7 +39,11 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 - Without `VITE_CLOUD_URL` the game hides cloud controls and makes no cloud requests.
   CI builds Pages with the repository variable `CLOUD_URL` set to
   `https://meadowmere-cloud.randomcodespace.workers.dev`. Never put secrets in Vite variables.
-- `src/cloud/` handles passkeys, revision checks and retries. `worker/` is a separate
+- Google is the only sign-in of the game (`googleButton` in `src/cloud/api.ts`). Passkeys were removed on 20 December 2026
+  because they failed between an iPhone and a Windows PC: do not add them again. The Worker still has their
+  endpoints (`register`, `login`), which the game no longer calls. `GOOGLE_CLIENT_ID` in `worker/wrangler.toml` is public, not a secret;
+  without it the game shows no sign-in.
+- `src/cloud/` handles the sign-in, revision checks and retries. `worker/` is a separate
   TypeScript package with its own lockfile. Run `pnpm install --frozen-lockfile` and
   `pnpm test` there for type checking, a dry build and Miniflare tests.
 - Local only, create an ignored `worker/.dev.vars` containing `LOCAL_DEV=true` and
@@ -46,12 +51,13 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `openssl rand -hex 32`. In worker run `pnpm exec wrangler d1 migrations apply meadowmere --local`
   and `pnpm exec wrangler dev --local --port 8788`. From the repo root set
   `VITE_CLOUD_URL=http://127.0.0.1:8788` and run `pnpm dev --port 5186`. Use
-  `http://localhost:5186` for the game. With Playwright WebKit and Chromium installed,
-  `node tools/cloud-check.mjs` exercises the local flow and writes screenshots under test-results/cloud.
-- Production trusts only `https://randomcodespace.github.io` (RP ID `randomcodespace.github.io`).
+  `http://localhost:5186` for the game. With Playwright WebKit and Chromium installed and that `pnpm dev` running,
+  `node tools/cloud-check.mjs` exercises the local flow and writes screenshots under test-results/cloud. It brings a Worker
+  and a Google identity of its own, from the build that `pnpm test` in worker makes: run that first.
+- Production trusts only `https://randomcodespace.github.io`.
   All projects sharing that origin can access its browser storage. Keep that origin trusted.
   Never set `LOCAL_DEV` remotely. Sessions use bearer tokens and expire after a year.
-  Rotating the Worker secret invalidates every session. Passkeys still work.
+  Rotating the Worker secret invalidates every session. The player signs in with Google again and has the same cloud copy.
 - Deploy from worker after `pnpm exec wrangler login`. Set a unique random secret once with
   `pnpm exec wrangler secret put SESSION_KEY`. Run `pnpm run migrate:remote` (auto-confirms
   pending migrations in worker/migrations) and `pnpm run deploy`. CI runs these commands
@@ -59,8 +65,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   and `CLOUDFLARE_ACCOUNT_ID` are present. Otherwise deploy manually before publishing Pages.
 - D1 keeps the latest ten revisions plus the last per UTC day within thirty days, pruned
   on write. Restore appends a revision, preserving the displaced village. The 512 KiB
-  request limit includes JSON overhead and applies after decompression. A full map of
-  5,037 buildings in tests/cloud.test.ts measured 219,672 bytes.
+  request limit includes JSON overhead and applies after decompression. The full map
+  in tests/cloud.test.ts, 8,788 buildings, measures about 385,000 bytes.
 
 ## Layout
 
@@ -271,7 +277,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   along the bottom, half the menu further down, to the middle of what shows above it), and
   `MOUNTAIN_VIEW` tiles past the north and west edges, up to the peaks and the sky. `fitWorld` is the
   view from high up for the map (`renderer.world`, span up to `WORLD_SPAN`).
-  **The land is natural** (the target pictures are `docs/world/natural-*.jpg`). `tools/land.mjs` bakes the hills and
+  **The land is natural** (the target pictures are `docs/world/natural-*.jpg` on the branch `docs/gameplay-plan`, not on `main`). `tools/land.mjs` bakes the hills and
   mountains round the map (warped ridged noise, rounds of erosion) into `public/land.bin`: height and water flow, level at
   the map's edge, and without coast, river or road. Run `node tools/land.mjs` after a change there and commit the file.
   `terrain.ts` cuts those into it for each village when it loads and makes two small textures: which way the land faces
@@ -368,7 +374,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   stage and the guide.
   The guide (`guide.ts`): `guideStep` is the goal's next step, `handStep` that or, in the Hamlet era, the work there is while the
   goal waits, and later food while it is short, what the goal costs (`goalPrice`, kept from wishes) and what villagers wish for;
-  `tests/follow.test.ts`, `tests/hand-to-village.test.ts` (two slow players and a very quick one, nine villages), `tests/hand-to-town.test.ts` and `tests/late-hand.test.ts` play a player who only follows it (`tests/follower.ts`),
+  `tests/follow.test.ts`, `tests/hand-to-village.test.ts` (the four players of `pnpm balance -- --followers`, nine villages), `tests/hand-to-town.test.ts` and `tests/late-hand.test.ts` play a player who only follows it (`tests/follower.ts`),
   `tests/e2e/late-hand.spec.ts` the same by taps on the screen (what the hand points at must do something: it never goes in a circle), and
   "The hand" in `docs/menus.md` has its rules (never silent while a goal or a wish can be done). It reads where its button is on every update (safe areas can arrive late and
   move the buttons), and keeps its hand and label off the button it points at and its row, and off the goal.
@@ -437,8 +443,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 - `art/build_face.py` — the app icon and the loading picture, rendered from the game's own models into `art/face/` (not committed);
   `python tools/face.py` cuts the sizes in `public/icons/` from them. Upright phones show the same picture, because the stage is turned.
 - `tools/assets.mjs` — plain Node, no dependencies, run by a Vite plugin on every `pnpm dev` and
-  `pnpm build`: packs every GLB into one gzipped `models.bin` (read by `src/render/pack.ts`) and
-  ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
+  `pnpm build`: packs the GLBs into gzipped packs (`ALL_PACK_FILES` in `src/render/pack.ts`, which reads them:
+  `models-base.bin`, one for each age, the festivals, the landmarks and each Great Work) and ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
 - `src/phone-check.ts` — the phone check (Settings, Looks, five quick taps on the version): the camera flies over the player's own village
@@ -487,10 +493,11 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 
 Development is spread across three machines (MacBook, AMIT-PC, a Linux cloud box) and several
 models (Claude Fable and Opus, GPT Astra, Gemini Neon and Helium), by expertise and availability,
-to balance load. Blender art has gone to Astra on the MacBook. Remote machines work from this
-repository: clone, branch, push, pull request.
+to balance load. Claude Opus leads the game and makes or decides its graphics; Astra and Neon help (Neon with rules
+and performance, not with 3D work). Remote machines work from this repository: clone, branch, push, pull request.
 
 All three machines push signed commits that GitHub verifies. One difference: the MacBook's
 GitHub sign-in cannot push commits that create or change files under `.github/workflows/`;
 make those changes from AMIT-PC or the cloud box. Playwright's WebKit is on the MacBook and
-AMIT-PC; the cloud box has Chromium only.
+AMIT-PC; the cloud box has Chromium only. Run browser tests on AMIT-PC or let GitHub run them, not on the MacBook:
+they overloaded it. There, run only light checks (unit tests, type checks) and one Blender job at a time.
